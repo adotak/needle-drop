@@ -26,6 +26,7 @@ crate = None    # set in start()
 
 
 @app.get("/")
+@app.get("/spotify")    # where Spotify sends you back to after logging in
 def home():
     return app.send_static_file("index.html")
 
@@ -117,8 +118,9 @@ def start():
     crate = Crate(HERE / "data", args.country.lower(), starters)
 
     # Browsers only allow the camera on localhost or over https, so phones need https.
+    # It's 127.0.0.1 rather than localhost because Spotify's login doesn't accept localhost.
     scheme = "https" if args.phone else "http"
-    url = f"{scheme}://localhost:{args.port}"
+    url = f"{scheme}://127.0.0.1:{args.port}"
     print(f"\n  Needle Drop is at {url}")
     if args.phone:
         print(f"  On your phone:     https://{wifi_address()}:{args.port}")

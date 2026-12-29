@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Needle Drop</title>
+<script>
+  // Spotify's login only comes back to 127.0.0.1, so use that address from the start.
+  if (location.hostname === "localhost") location.hostname = "127.0.0.1";
+</script>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='16' fill='%231d1440'/><circle cx='16' cy='16' r='6' fill='%23e2382e'/><circle cx='16' cy='16' r='1.5' fill='%23fff'/></svg>">
 <link rel="stylesheet" href="/static/style.css">
 </head>
@@ -65,6 +69,7 @@
           <circle cx="91" cy="16" r="4.6" class="solid"/><circle cx="91" cy="16" r="1.7" class="hole"/>
         </svg>
       </div>
+      <button id="full" class="key" aria-pressed="false"><i></i>Full songs</button>
       <button id="power" class="key" disabled>Start</button>
       <div class="fader">
         <input id="speed" type="range" min="50" max="150" value="100" aria-label="Speed">
@@ -83,7 +88,8 @@
       <p id="by">Show an album to the camera, or pull one from the crate.</p>
       <div class="row" id="controls" hidden>
         <button id="another" class="key">Another song</button>
-        <a id="apple" target="_blank" rel="noopener">Open in Apple Music</a>
+        <a id="open-in" target="_blank" rel="noopener"><img id="theirs" alt="" hidden><span></span></a>
+        <button id="disconnect" class="plain" hidden>Disconnect Spotify</button>
       </div>
     </div>
     <ul id="tips">
@@ -111,6 +117,25 @@
     </div>
   </section>
 </main>
+
+<dialog id="setup" aria-labelledby="setupTitle">
+  <h2 id="setupTitle">Play full songs with Spotify</h2>
+  <p>You need Spotify Premium. Setting it up takes a few minutes, once.</p>
+  <ol>
+    <li>Open <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">Spotify's developer dashboard</a> and log in with your Premium account.</li>
+    <li>Press <b>Create app</b>. Any name and description will do.</li>
+    <li>Under <b>Redirect URIs</b>, add this exactly:
+      <span class="copy"><code id="redirect"></code><button class="key" type="button" id="copy">Copy</button></span></li>
+    <li>Tick <b>Web API</b> and <b>Web Playback SDK</b>, then save.</li>
+    <li>Copy the <b>Client ID</b> from the app's settings and paste it here:</li>
+  </ol>
+  <form id="connect">
+    <input id="client" aria-label="Client ID" placeholder="Client ID" autocomplete="off" spellcheck="false">
+    <button class="key">Connect Spotify</button>
+  </form>
+  <p id="setupNote" role="status"></p>
+  <button class="plain" type="button" id="later">Not now</button>
+</dialog>
 
 <input type="file" id="file" accept="image/*">
 <script type="module" src="/static/app.js"></script>

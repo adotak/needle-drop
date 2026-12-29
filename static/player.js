@@ -6,6 +6,7 @@ export class Player extends EventTarget {
   at = 0;                   // seconds into the song
   length = 30;
   playing = false;
+  canScratch = true;
   rate = 1;                 // the speed fader: 1 = 33⅓ rpm
   #volume = 0.85;
 

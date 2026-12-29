@@ -17,7 +17,7 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Your browser opens at http://localhost:5050. Press **Open the camera** and show it a cover. A cover on your phone's screen works as well as a real sleeve.
+Your browser opens at http://127.0.0.1:5050. Press **Open the camera** and show it a cover. A cover on your phone's screen works as well as a real sleeve.
 
 The first run spends a couple of minutes downloading covers. You can start straight away, and it recognises more as they arrive. They're kept in `data/`, so the next start is quick.
 
@@ -28,6 +28,30 @@ python app.py --phone
 ```
 
 Open the `https://` address it prints on a phone that's on the same Wi-Fi. The browser warns about the certificate because your computer made it itself, so choose to continue. Anyone on that Wi-Fi can open the page while it runs.
+
+## Full songs with Spotify
+
+Out of the box you get Apple's previews, usually 30 seconds long. With Spotify Premium you can play whole songs. Press **Full songs** on the turntable and follow the steps. In short:
+
+1. Log in to [Spotify's developer dashboard](https://developer.spotify.com/dashboard) with your Premium account and create an app.
+2. Add `http://127.0.0.1:5050/spotify` as a Redirect URI. It has to match exactly, and `localhost` won't work.
+3. Tick Web API and Web Playback SDK, and save.
+4. Paste the app's Client ID into Needle Drop and allow access on Spotify's page.
+
+You log in on Spotify's own page, so Needle Drop never sees your password. The login is kept in your browser until you press **Disconnect Spotify**.
+
+Spotify doesn't share the sound itself, so with full songs on:
+
+| | Previews | Full songs |
+| --- | --- | --- |
+| Needle, stop and start, volume, changing songs | Yes | Yes |
+| Moving the record by hand | Scratches | Winds the song back or forward, silently |
+| Fist gesture | Muffles | Turns it down |
+| Speed, crackle, title and groove that follow the music | Yes | No |
+
+If Spotify doesn't have an album, you get the preview. Full songs only work on the computer that runs the app, without `--phone`.
+
+Spotify's [developer policy](https://developer.spotify.com/policy) covers this: non-commercial use, no mixing Spotify with other audio, and no blending it with another service's content. Needle Drop never plays both at once, but it does use Apple's covers and previews elsewhere, so read the policy before you put a version of this online for other people.
 
 ## Hand gestures
 
@@ -97,7 +121,8 @@ The scratching works because the disc's angle *is* the song's position. `scratch
 | `static/gesture-reader.js` | Turns hand points into gestures |
 | `static/gesture-guide.js` | The strip of little hands, and the words that confirm a gesture |
 | `static/title.js` | The title that moves with the music |
-| `static/player.js`, `static/scratch-worklet.js` | Sound |
+| `static/player.js`, `static/scratch-worklet.js` | Sound for the previews |
+| `static/spotify.js` | Spotify login, finding albums, and full songs |
 
 ### Things to try
 

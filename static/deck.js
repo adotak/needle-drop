@@ -42,16 +42,26 @@ export class Deck {
       `<circle cx="98" r=".95" transform="rotate(${i * 5})"/>`).join("");
     this.#scratching();
     this.#armDragging();
-    $("power").onclick = () => press(!player.playing);
+    $("power").onclick = () => press(!this.player.playing);
     $("speed").oninput = () => {
       let speed = $("speed").value / 100;
       if (Math.abs(speed - 1) < 0.04) { speed = 1; $("speed").value = 100; }   // clicks into the middle
-      player.setRate(speed);
+      this.player.setRate(speed);
       $("rpm").textContent = `${Math.round(33.33 * speed)} rpm`;
     };
     $("volume").onpointerdown = $("volume").onkeydown = () => { this.#volume = null; };
-    $("volume").oninput = () => player.setVolume(($("volume").value / 100) ** 1.5);
+    $("volume").oninput = () => this.player.setVolume(($("volume").value / 100) ** 1.5);
     $("volume").oninput();
+  }
+
+  // Swap what's making the sound: our own player, or Spotify.
+  use(player) {
+    this.player = player;
+    $("volume").oninput();
+    const fixed = player.canScratch === false;
+    $("speed").disabled = fixed;
+    if (fixed) { $("speed").value = 100; $("rpm").textContent = "33 rpm"; }
+    $("speed").title = fixed ? "Spotify plays at normal speed only" : "";
   }
 
   get needleDown() { return this.#arm === "play"; }
@@ -185,7 +195,7 @@ export class Deck {
   }
 
   #scratching() {
-    const { player } = this, platter = $("platter");
+    const platter = $("platter");
     const angleOf = e => {
       const box = platter.getBoundingClientRect();
       return Math.atan2(e.clientY - box.top - box.height / 2, e.clientX - box.left - box.width / 2) / rad;
@@ -200,22 +210,25 @@ export class Deck {
       if (!hand?.time) return;
       const angle = angleOf(e), moved = ((angle - hand.angle + 540) % 360) - 180, ms = e.timeStamp - hand.time;
       if (ms < 8) return;
-      player.spin(Math.max(-8, Math.min(8, moved / TURN / (ms / 1000))), true);
+      this.player.spin(Math.max(-8, Math.min(8, moved / TURN / (ms / 1000))), true);
       hand.angle = angle;
       hand.time = e.timeStamp;
       clearTimeout(hand.still);
-      hand.still = setTimeout(() => this.#hand && player.spin(0, true), 60);
+      hand.still = setTimeout(() => this.#hand && this.player.spin(0, true), 60);
     };
     platter.onpointerup = platter.onpointercancel = () => this.letGo();
     platter.onkeydown = e => {
       if (!this.loaded) return;
-      if (e.key === "ArrowRight") player.seek(player.at + 3);
-      else if (e.key === "ArrowLeft") player.seek(player.at - 3);
-      else if (e.key === " " || e.key === "Enter") this.press(!player.playing);
+      if (e.key === "ArrowRight") this.player.seek(this.player.at + 3);
+      else if (e.key === "ArrowLeft") this.player.seek(this.player.at - 3);
+      else if (e.key === " " || e.key === "Enter") this.press(!this.player.playing);
       else return;
       e.preventDefault();
     };
-    setInterval(() => platter.setAttribute("aria-valuenow", Math.round(player.at)), 1000);
+    setInterval(() => {
+      platter.setAttribute("aria-valuemax", Math.round(this.player.length));
+      platter.setAttribute("aria-valuenow", Math.round(this.player.at));
+    }, 1000);
   }
 
   // Pick up the needle, put it down anywhere on the song.

@@ -6,6 +6,7 @@ import { cue, light, showGuide } from "/static/gesture-guide.js";
 import { Gestures } from "/static/gestures.js";
 import { Player, loudness } from "/static/player.js";
 import { Shelf } from "/static/shelf.js";
+import { REDIRECT, Spotify } from "/static/spotify.js";
 import { drawTitle, setTitle } from "/static/title.js";
 
 const $ = id => document.getElementById(id);
@@ -18,16 +19,18 @@ let turn = 0;               // goes up with every new song, so slow older ones g
 let recent = [];            // songs already played from this album
 let played = [];            // the same in order, for going back
 
-const player = new Player();
+const vinyl = new Player();   // Apple's short previews, which can be scratched
+const spotify = new Spotify(); // full songs
+let player = vinyl;           // the one that's in use
 const deck = new Deck(player, setPlaying);
 const camera = new Camera(id => putOn(id, true), () => current?.id, watchHands);
-const shelf = new Shelf((id, box) => { player.wake(); if (id !== current?.id) putOn(id, false, box); });
+const shelf = new Shelf((id, box) => { wakeAll(); if (id !== current?.id) putOn(id, false, box); });
 
-$("open").onclick = () => { player.wake(); camera.open(); };
+$("open").onclick = () => { wakeAll(); camera.open(); };
 $("file").onchange = () => {
   const file = $("file").files[0];
   $("file").value = "";
-  if (file) { player.wake(); camera.usePhoto(file); }
+  if (file) { wakeAll(); camera.usePhoto(file); }
 };
 
 // ---------- playing an album ----------
@@ -41,19 +44,19 @@ async function putOn(id, fromCamera = false, box = null) {
   player.stop();
   deck.lift();
   deck.takeOff();
-  const awake = player.wake();
+  const awake = wakeAll();
   shelf.mark(id);
   shelf.bring(id);
   $("controls").hidden = true;
 
   const art = `url(/api/cover/${id})`;
-  const info = fetch(`/api/album/${id}`).then(r => { if (!r.ok) throw new Error(`Album answered ${r.status}`); return r.json(); });
+  const known = albums.find(a => a.id === id);
+  const info = getAlbum(id, known);
   info.catch(() => {});     // reported below, after the animation
   if (fromCamera) box = await camera.pullRecord(art);
   if (stale()) return;
   await deck.flyIn(art, box);
   if (stale()) return;
-  const known = albums.find(a => a.id === id);
   if (known) await dress(known);
   if (stale()) return;
   $("tips").hidden = true;
@@ -64,6 +67,8 @@ async function putOn(id, fromCamera = false, box = null) {
     await awake;
     if (stale()) return;
     current = album;
+    player = album.on === "spotify" ? spotify : vinyl;
+    deck.use(player);
     if (!known) await dress(album);
     $("songs").replaceChildren(...album.songs.map(s => {
       const li = document.createElement("li"), button = document.createElement("button");
@@ -76,15 +81,33 @@ async function putOn(id, fromCamera = false, box = null) {
     if (!calm) [...$("songs").children].slice(0, 24).forEach((li, i) => li.animate(
       [{ transform: "scaleY(0)", transformOrigin: "top" }, { transform: "none", transformOrigin: "top" }],
       { duration: 260, delay: i * 28, fill: "backwards", easing: "cubic-bezier(.2, .9, .3, 1.2)" }));
-    if (!album.songs.length) return $("by").textContent = `${album.artist}. Apple has no previews for this one.`;
+    if (!album.songs.length) return $("by").textContent = `${album.artist}. There are no songs to play for this one.`;
     $("controls").hidden = false;
     playSong(pick());
   } catch (e) {
     console.error(e);
     if (stale()) return;
     current = null;         // so that picking it again tries again
-    $("by").textContent = "Couldn't get the songs from Apple. Check your internet, then pick the album from the crate.";
+    $("by").textContent = "Couldn't get the songs. Check your internet, then pick the album from the crate.";
   }
+}
+
+// Full songs from Spotify if that's switched on and it has the album. Previews otherwise.
+async function getAlbum(id, known) {
+  let why = "";
+  if (full && spotify.connected && known) {
+    try {
+      const album = await spotify.findAlbum(known);
+      if (album?.songs.length) return { ...album, id, colors: known.colors };
+      why = "Spotify doesn't have this album, so this is a preview.";
+    } catch (e) {
+      console.error(e);
+      why = `${e.message} This is a preview.`;
+    }
+  }
+  const answer = await fetch(`/api/album/${id}`);
+  if (!answer.ok) throw new Error(`Album answered ${answer.status}`);
+  return { ...await answer.json(), why };
 }
 
 // A random song, but not one we've just heard.
@@ -95,39 +118,69 @@ function pick() {
   return left[Math.floor(Math.random() * left.length)];
 }
 
-async function playSong(next, skips = 0) {
-  const mine = ++turn, album = current;
+// Shows which song is on: in the list, under the title and in the link.
+function showSong(next) {
+  const album = current;
   song = next;
   recent.push(next.id);
   played.push(next);
-  player.stop();
-  deck.lift();
-  deck.loaded = false;
-  deck.showPower(false);
   for (const b of $("songs").querySelectorAll("button"))
     b.dataset.song === next.id ? b.setAttribute("aria-current", "true") : b.removeAttribute("aria-current");
   // Keep the playing song in sight, by scrolling only the list and not the page.
   const list = $("songs"), row = list.querySelector("[aria-current]"), end = row.offsetTop + row.offsetHeight;
   if (end > list.scrollTop + list.clientHeight) list.scrollTop = end - list.clientHeight;
   if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop;
-  $("by").textContent = `${album.artist}${album.year ? `, ${album.year}` : ""}. Playing ${next.title}.`;
-  $("apple").href = next.link ?? album.link ?? "https://music.apple.com";
+
+  const theirs = album.on === "spotify";
+  $("by").textContent = `${album.artist}${album.year ? `, ${album.year}` : ""}. Playing ${next.title}. ${album.why ?? ""}`;
+  $("open-in").href = next.link ?? album.link ?? "https://music.apple.com";
+  $("open-in").lastElementChild.textContent = theirs ? "Playing from Spotify" : "Open in Apple Music";
+  $("theirs").hidden = !(theirs && album.cover);
+  if (theirs && album.cover) $("theirs").src = album.cover;
+  $("disconnect").hidden = !theirs;
+}
+
+async function playSong(next, skips = 0) {
+  const mine = ++turn, album = current;
+  player.stop();
+  deck.lift();
+  deck.loaded = false;
+  deck.showPower(false);
+  showSong(next);
   try {
-    const [sound] = await Promise.all([player.fetchSong(`/api/preview/${album.id}/${next.id}`), wait(calm ? 0 : 450)]);
-    if (mine !== turn) return;
-    player.load(sound);
-    deck.pressGroove(loudness(sound, 60), sound.duration);
-    deck.loaded = true;
-    await deck.drop();
-    if (mine !== turn) return;
-    player.needle();
-    setPlaying(true);
+    if (album.on === "spotify") await playFull(next, album, mine);
+    else await playPreview(next, album, mine);
   } catch (e) {
     console.error(e);
     if (mine !== turn) return;
+    if (album.on === "spotify") return $("by").textContent = e.message;
     if (skips < 2 && album.songs.length > 1) return playSong(pick(), skips + 1);
     $("by").textContent = `${album.artist}. The preview for ${next.title} didn't load. Try another song.`;
   }
+}
+
+async function playPreview(next, album, mine) {
+  const [sound] = await Promise.all([vinyl.fetchSong(`/api/preview/${album.id}/${next.id}`), wait(calm ? 0 : 450)]);
+  if (mine !== turn) return;
+  vinyl.load(sound);
+  deck.pressGroove(loudness(sound, 60), sound.duration);
+  deck.loaded = true;
+  await deck.drop();
+  if (mine !== turn) return;
+  vinyl.needle();
+  setPlaying(true);
+}
+
+async function playFull(next, album, mine) {
+  await Promise.all([spotify.wake(), wait(calm ? 0 : 450)]);
+  if (mine !== turn) return;
+  deck.pressGroove(null, 30);     // Spotify doesn't share the sound, so the groove is plain
+  await deck.drop();
+  if (mine !== turn) return;
+  await spotify.start(next, album);
+  if (mine !== turn) return spotify.cancel(next);
+  deck.loaded = true;
+  deck.showPower(true);
 }
 
 async function setPlaying(on) {
@@ -141,7 +194,68 @@ async function setPlaying(on) {
   on ? player.play() : player.stop();
   deck.showPower(on);
 }
-player.addEventListener("ended", () => { if (current?.songs?.length) playSong(pick()); });
+vinyl.addEventListener("ended", () => { if (player === vinyl && current?.songs?.length) playSong(pick()); });
+
+// ---------- full songs from Spotify ----------
+
+let full = false;           // is the Full songs switch on?
+try { full = localStorage.getItem("full") === "on" && spotify.connected; } catch {}
+
+// Browsers only allow sound after a click, so this is called from one.
+function wakeAll() {
+  if (full) spotify.wake().catch(e => console.error(e));
+  return vinyl.wake();
+}
+
+function setFull(on) {
+  full = on;
+  try { localStorage.setItem("full", on ? "on" : "off"); } catch {}
+  $("full").setAttribute("aria-pressed", on);
+  if (current?.songs) putOn(current.id);        // the same album again, from the other place
+}
+
+// Spotify went on to the album's next song by itself.
+spotify.addEventListener("track", ({ detail }) => {
+  if (player !== spotify || !deck.loaded) return;
+  const next = current?.songs?.find(s => s.uri === detail.uri) ?? current?.songs?.find(s => s.title === detail.title);
+  if (next && next !== song) showSong(next);
+});
+spotify.addEventListener("playing", () => { if (player === spotify && deck.loaded) deck.showPower(spotify.playing); });
+spotify.addEventListener("trouble", ({ detail }) => { if (full) $("by").textContent = detail; });
+
+function openSetup(note = "") {
+  $("redirect").textContent = REDIRECT;
+  $("client").value ||= spotify.clientId;
+  $("setupNote").textContent = note;
+  if (!$("setup").open) $("setup").showModal();
+}
+$("full").setAttribute("aria-pressed", full);
+$("full").onclick = () => {
+  if (!spotify.connected) {
+    return openSetup(location.protocol === "https:" ? "Spotify only connects on the computer that runs the app. Start it without --phone." : "");
+  }
+  setFull(!full);
+};
+$("later").onclick = () => $("setup").close();
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText(REDIRECT); $("copy").textContent = "Copied"; }
+  catch { getSelection().selectAllChildren($("redirect")); }
+};
+$("connect").onsubmit = e => {
+  e.preventDefault();
+  const id = $("client").value.trim();
+  if (!/^[0-9a-f]{32}$/i.test(id)) return $("setupNote").textContent = "A Client ID is 32 letters and numbers. Copy it from the app's settings.";
+  $("setupNote").textContent = "Going to Spotify...";
+  spotify.login(id);
+};
+$("disconnect").onclick = () => { spotify.logout(); setFull(false); };
+
+spotify.finishLogin().then(done => {
+  if (!done) return;
+  setFull(true);
+  $("by").textContent = "Spotify is connected. Show an album to the camera, or pull one from the crate.";
+}).catch(e => openSetup(e.message));
+
 $("another").onclick = () => playSong(pick());
 
 function back() {
@@ -156,13 +270,13 @@ const gestures = new Gestures(withAlbum({
   previous() { cue("Previous song", 1); back(); },
   toggle() { cue(player.playing ? "Stop" : "Play"); setPlaying(!player.playing); },
   encore() { cue("One more time"); played.pop(); playSong(song); },
-  muffle(on) { player.muffle(on); if (on) cue("Muffled"); },
+  muffle(on) { player.muffle(on); if (on) cue(player.canScratch ? "Muffled" : "Quiet"); },
   volume(change) { cue(`Volume ${deck.nudgeVolume(change)}`, 0, true); },
   scratch(speed) {
     if (speed === null) return deck.letGo();
     deck.grab();
     deck.scratch(speed);
-    cue("Scratching", 0, true);
+    cue(player.canScratch ? "Scratching" : "Winding", 0, true);
   },
 }, {
   surprise() { cue("Surprise!"); shelf.surprise(); },
@@ -241,7 +355,7 @@ function showAlbums() {
 }
 
 $("term").oninput = () => { showAlbums(); shelf.centre(); };
-$("surprise").onclick = () => { player.wake(); shelf.surprise(); };
+$("surprise").onclick = () => { wakeAll(); shelf.surprise(); };
 $("dig").onsubmit = async e => {
   e.preventDefault();
   const term = $("term").value.trim();
