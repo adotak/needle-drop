@@ -1,0 +1,201 @@
+// The crate: covers stand side by side, and you flick through them.
+// Click one to play it, or lift it out and drop it on the turntable.
+
+const shelf = document.getElementById("shelf"), lip = document.getElementById("lip");
+const plinth = document.getElementById("plinth");
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const TILT = 64, STEP = 40;         // degrees a cover is turned, pixels between covers
+
+export class Shelf {
+  #list = []; #items = new Map(); #at = 0; #goal = 0; #drawn = null; #playing = null; #touched = false;
+  #empty = document.createElement("p");
+
+  constructor(onPlay) {
+    this.onPlay = onPlay;           // (album id, where its cover is on screen)
+    shelf.onpointerdown = e => this.#down(e);
+    shelf.addEventListener("wheel", e => {
+      // Sideways always flicks. Up and down does too, unless the page needs it to scroll.
+      const pageScrolls = document.documentElement.scrollHeight > innerHeight + 2;
+      const move = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : pageScrolls ? 0 : e.deltaY;
+      if (!move) return;
+      e.preventDefault();
+      this.#go(this.#goal + move / 60);
+    }, { passive: false });
+    shelf.onkeydown = e => {
+      const jump = { ArrowLeft: -1, ArrowRight: 1, PageUp: -10, PageDown: 10, Home: -1e9, End: 1e9 }[e.key];
+      if (jump) this.#go(Math.round(this.#goal) + jump);
+      else if (e.key === "Enter" || e.key === " ") this.#play(Math.round(this.#goal));
+      else return;
+      e.preventDefault();
+    };
+    addEventListener("resize", () => { this.#drawn = null; });
+  }
+
+  show(list, emptyText) {
+    this.#list = list;
+    this.#empty.textContent = emptyText;
+    this.#touched ? this.#go(this.#goal) : this.centre();
+    this.#drawn = null;
+    list.length ? this.#empty.remove() : shelf.append(this.#empty);
+  }
+
+  // Go somewhere with covers on both sides.
+  centre() {
+    this.#goal = Math.max(0, Math.min(12, (this.#list.length - 1) >> 1));
+    this.#at = Math.min(this.#at, this.#goal + 30);     // don't fly past hundreds of covers
+  }
+
+  mark(id) {
+    this.#playing = id;
+    for (const [key, el] of this.#items) this.#setCurrent(el, key === id);
+  }
+
+  bring(id) {
+    const i = this.#list.findIndex(a => a.id === id);
+    if (i >= 0) this.#go(i);
+  }
+
+  // Spin through the crate and stop somewhere random.
+  async surprise() {
+    if (!this.#list.length) return;
+    const from = this.#at, n = this.#list.length;
+    let to = Math.floor(Math.random() * n);
+    if (n > 1 && this.#list[to].id === this.#playing) to = (to + 1) % n;
+    if (!calm) {
+      const start = performance.now(), time = 1500;
+      await new Promise(done => {
+        const step = now => {
+          const t = Math.min(1, (now - start) / time), ease = 1 - (1 - t) ** 4;
+          this.#at = this.#goal = from + (to - from) * ease;
+          t < 1 ? requestAnimationFrame(step) : done();
+        };
+        requestAnimationFrame(step);
+      });
+    }
+    this.#go(to);
+    this.#play(to);
+  }
+
+  draw() {
+    this.#at += (this.#goal - this.#at) * (calm ? 1 : 0.16);
+    if (Math.abs(this.#goal - this.#at) < 0.002) this.#at = this.#goal;
+    if (this.#at === this.#drawn) return;
+    this.#drawn = this.#at;
+
+    const size = parseFloat(getComputedStyle(shelf).getPropertyValue("--s"));
+    const reach = Math.ceil((shelf.clientWidth / 2 - size) / STEP) + 5;
+    const seen = new Set();
+    for (let i = Math.max(0, Math.floor(this.#at - reach)); i <= Math.min(this.#list.length - 1, this.#at + reach); i++) {
+      const album = this.#list[i], el = this.#item(album), d = i - this.#at;
+      const side = Math.sign(d), near = Math.min(1, Math.abs(d)), far = Math.max(0, Math.abs(d) - 1);
+      const x = side * (near * size * 0.8 + far * STEP);
+      el.style.transform = `translate3d(${x}px, 0, ${-near * size * 0.55}px) rotateY(${-side * near * TILT}deg)`;
+      el.style.zIndex = 1000 - Math.round(Math.abs(d) * 4);
+      el.dataset.i = i;
+      el.ariaSelected = near < 0.5;
+      seen.add(album.id);
+      if (!el.isConnected) shelf.append(el);
+    }
+    for (const [id, el] of this.#items) if (!seen.has(id) && el.isConnected) el.remove();
+
+    const front = this.#list[Math.min(this.#list.length - 1, Math.max(0, Math.round(this.#at)))];
+    lip.textContent = front ? `${front.title} by ${front.artist}` : "";
+    if (front) shelf.setAttribute("aria-activedescendant", `album-${front.id}`);
+  }
+
+  // ---- inside ----
+
+  #go(to) { this.#touched = true; this.#goal = Math.max(0, Math.min(this.#list.length - 1, to)); if (!(this.#goal >= 0)) this.#goal = 0; }
+
+  #item(album) {
+    let el = this.#items.get(album.id);
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "album";
+      el.id = `album-${album.id}`;
+      el.role = "option";
+      el.dataset.id = album.id;
+      const img = new Image();
+      img.src = `/api/cover/${album.id}`;
+      img.alt = `${album.title} by ${album.artist}`;
+      img.draggable = false;
+      el.append(img);
+      this.#setCurrent(el, album.id === this.#playing);
+      this.#items.set(album.id, el);
+    }
+    return el;
+  }
+
+  #setCurrent(el, on) { on ? el.setAttribute("aria-current", "true") : el.removeAttribute("aria-current"); }
+
+  #play(i) {
+    const album = this.#list[i];
+    if (!album) return;
+    this.#go(i);
+    this.onPlay(album.id, this.#items.get(album.id)?.getBoundingClientRect());
+  }
+
+  #down(e) {
+    if (e.button) return;
+    const start = { x: e.clientX, y: e.clientY, at: this.#at }, el = e.target.closest(".album");
+    let mode = null, ghost = null, last = { x: e.clientX, time: e.timeStamp }, speed = 0;
+    shelf.setPointerCapture(e.pointerId);
+
+    const over = m => {
+      const box = plinth.getBoundingClientRect();
+      return m.clientX > box.left && m.clientX < box.right && m.clientY > box.top && m.clientY < box.bottom;
+    };
+    const move = m => {
+      const dx = m.clientX - start.x, dy = m.clientY - start.y;
+      if (!mode) {
+        if (el && e.pointerType !== "touch" && dy < -10 && -dy > Math.abs(dx)) {
+          mode = "lift";
+          ghost = document.createElement("div");
+          ghost.id = "ghost";
+          ghost.className = "flying";
+          ghost.style.setProperty("--art", `url(/api/cover/${el.dataset.id})`);
+          document.body.append(ghost);
+          el.classList.add("gone");
+        } else if (Math.abs(dx) > 6) mode = "flick";
+        else return;
+        shelf.classList.add("dragging");
+      }
+      const ms = Math.max(1, m.timeStamp - last.time);
+      speed = speed * 0.6 + (m.clientX - last.x) / ms * 0.4;
+      last = { x: m.clientX, time: m.timeStamp };
+      if (mode === "flick") {
+        this.#go(start.at - dx / 62);
+        this.#at = this.#goal;
+      } else {
+        ghost.style.transform = `translate(${m.clientX - 85}px, ${m.clientY - 85}px) rotate(${Math.max(-18, Math.min(18, speed * 14))}deg)`;
+        ghost.style.left = ghost.style.top = 0;
+        plinth.classList.toggle("wants", over(m));
+      }
+    };
+    const up = async m => {
+      shelf.removeEventListener("pointermove", move);
+      shelf.removeEventListener("pointerup", up);
+      shelf.removeEventListener("pointercancel", up);
+      shelf.classList.remove("dragging");
+      plinth.classList.remove("wants");
+      if (mode === "flick") this.#go(Math.round(this.#goal - (m.timeStamp - last.time < 80 ? speed * 5 : 0)));
+      if (!mode && el && m.type === "pointerup") this.#play(+el.dataset.i);
+      if (mode === "lift") {
+        const box = ghost.getBoundingClientRect(), id = el.dataset.id;
+        if (m.type === "pointerup" && over(m)) {
+          this.onPlay(id, box);
+          ghost.animate({ opacity: 0, scale: 0.9 }, { duration: 350, fill: "forwards" }).finished.then(() => ghost.remove());
+        } else {
+          // Not on the turntable: it slides back into the crate.
+          const home = el.getBoundingClientRect();
+          await ghost.animate({ transform: `translate(${home.left}px, ${home.top}px) scale(.9)` }, { duration: calm ? 0 : 260, easing: "ease-in" }).finished;
+          ghost.remove();
+        }
+        el.classList.remove("gone");
+      }
+    };
+    shelf.addEventListener("pointermove", move);
+    shelf.addEventListener("pointerup", up);
+    shelf.addEventListener("pointercancel", up);
+  }
+}

@@ -6,6 +6,8 @@ export class Player extends EventTarget {
   at = 0;                   // seconds into the song
   length = 30;
   playing = false;
+  rate = 1;                 // the speed fader: 1 = 33⅓ rpm
+  #volume = 0.85;
 
   // Browsers only allow sound after a click, so this is called from one.
   wake() {
@@ -18,14 +20,23 @@ export class Player extends EventTarget {
     this.audio = new AudioContext();
     await this.audio.audioWorklet.addModule("/static/scratch-worklet.js");
     this.node = new AudioWorkletNode(this.audio, "scratch", { outputChannelCount: [2] });
-    this.node.connect(this.audio.destination);
+    // Everything goes through one volume control, then past an analyser that the title watches.
+    this.out = this.audio.createGain();
+    this.out.gain.value = this.#volume;
+    this.ear = this.audio.createAnalyser();
+    this.ear.fftSize = 2048;
+    this.ear.smoothingTimeConstant = 0.6;
+    this.bins = new Uint8Array(this.ear.frequencyBinCount);
+    this.node.connect(this.ear);
+    this.node.connect(this.out);
+    this.out.connect(this.audio.destination);
     this.node.port.onmessage = ({ data }) => {
       if (data.ended) this.dispatchEvent(new Event("ended"));
       else if (!this.loading) this.at = data.at;
     };
     this.crackle = this.audio.createGain();
     this.crackle.gain.value = 0;
-    this.crackle.connect(this.audio.destination);
+    this.crackle.connect(this.out);
     const noise = this.audio.createBufferSource();
     noise.buffer = makeCrackle(this.audio);
     noise.loop = true;
@@ -46,16 +57,45 @@ export class Player extends EventTarget {
     this.node.port.postMessage({ load: channels }, channels.map(c => c.buffer));
   }
 
-  play() { this.playing = true; this.spin(1); this.#hiss(0.05, 0.4); }
+  play() { this.playing = true; this.spin(this.rate); this.#hiss(0.05, 0.4); }
   stop() { this.playing = false; if (this.node) { this.spin(0); this.#hiss(0, 0.2); } }
   needle() { this.#hiss(0.5, 0.02); }           // the thump as the needle lands
   spin(speed, hand = false) { this.node.port.postMessage({ speed, hand }); }
   seek(seconds) { this.at = Math.max(0, Math.min(this.length - 0.1, seconds)); this.node.port.postMessage({ seek: this.at }); }
 
+  setRate(rate) { this.rate = rate; if (this.playing) this.spin(rate); }
+  setVolume(volume) { this.#volume = volume; this.out?.gain.setTargetAtTime(volume, this.audio.currentTime, 0.02); }
+
+  // How loud each of `count` bands is right now, low notes first, 0..1.
+  levels(count) {
+    if (!this.ear || !this.playing) return null;
+    this.ear.getByteFrequencyData(this.bins);
+    const hertz = this.audio.sampleRate / this.ear.fftSize;
+    return Array.from({ length: count }, (_, i) => {
+      // Each letter covers an equal musical step between 60 Hz and 9 kHz.
+      const from = 60 * 150 ** (i / count) / hertz, to = 60 * 150 ** ((i + 1) / count) / hertz;
+      let peak = 0;
+      for (let b = Math.floor(from); b <= Math.max(from, to); b++) peak = Math.max(peak, this.bins[b]);
+      return peak / 255;
+    });
+  }
+
   #hiss(volume, time) {
     this.crackle.gain.cancelScheduledValues(this.audio.currentTime);
     this.crackle.gain.setTargetAtTime(volume, this.audio.currentTime, time);
   }
+}
+
+// The song's loudness over time, 0..1, `perSecond` numbers for each second.
+export function loudness(song, perSecond) {
+  const data = song.getChannelData(0), step = Math.floor(song.sampleRate / perSecond), out = [];
+  for (let start = 0; start + step <= data.length; start += step) {
+    let sum = 0;
+    for (let i = start; i < start + step; i += 4) sum += data[i] ** 2;
+    out.push(Math.sqrt(sum / (step / 4)));
+  }
+  const most = out.reduce((a, b) => Math.max(a, b), 1e-6);
+  return out.map(v => v / most);
 }
 
 function makeCrackle(audio) {

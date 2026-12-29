@@ -44,6 +44,7 @@ def test_finds_the_right_cover_and_its_corners():
         found = recognizer.look(photograph(make_cover(i), corners))
         assert found["id"] == str(i)
         assert np.abs(np.array(found["quad"]) * [640, 480] - corners).max() < 6
+        assert len(found["spots"]) >= 14
 
 
 def test_does_not_invent_a_match():
@@ -51,8 +52,8 @@ def test_does_not_invent_a_match():
     for i in range(20):
         recognizer.add(str(i), *describe_cover(make_cover(i)))
     corners = [[170, 80], [460, 110], [440, 400], [150, 370]]
-    assert recognizer.look(photograph(make_cover(999), corners)) is None
-    assert recognizer.look(np.zeros((480, 640, 3), np.uint8)) is None
+    assert recognizer.look(photograph(make_cover(999), corners))["id"] is None
+    assert recognizer.look(np.zeros((480, 640, 3), np.uint8))["id"] is None
 
 
 def test_text_is_readable_on_every_palette():

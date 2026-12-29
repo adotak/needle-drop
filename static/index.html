@@ -8,57 +8,84 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-
 <main>
   <section id="stage" aria-label="Camera">
     <video id="video" playsinline muted hidden></video>
     <img id="photo" alt="Your photo" hidden>
+    <canvas id="spots" aria-hidden="true"></canvas>
 
-    <!-- Laid over the picture. app.js bends it to sit exactly on the cover. -->
+    <!-- Laid over the picture. camera.js bends it to sit exactly on the cover. -->
     <div id="sleeve" hidden>
       <div id="frame"></div>
       <div id="slot"><div class="disc"></div></div>
     </div>
 
     <div id="invite">
-      <div id="drawing" aria-hidden="true"><div class="disc"></div><div id="card"></div></div>
+      <div id="demo" aria-hidden="true">
+        <div class="disc"></div>
+        <div id="card"></div>
+        <div id="finder"></div>
+      </div>
       <h1>Hold up an album. Hear&nbsp;it.</h1>
       <div class="row">
-        <button id="open" class="big">Open the camera</button>
-        <label class="button big quiet" for="file">Use a photo</label>
+        <button id="open" class="key big">Open the camera</button>
+        <label class="key big" for="file">Use a photo</label>
       </div>
     </div>
 
     <p id="hint" role="status"></p>
-    <button id="close" hidden>Close camera</button>
+    <button id="close" class="key" hidden>Close camera</button>
   </section>
 
   <section id="deck" aria-label="Turntable">
-    <div id="platter" tabindex="0" role="slider" aria-label="Song position. Drag the record to scratch."
-         aria-valuemin="0" aria-valuemax="30" aria-valuenow="0">
-      <div id="record" class="disc" hidden></div>
+    <div id="plinth">
+      <div id="bed">
+        <div id="platter" tabindex="0" role="slider" aria-label="Song position. Drag the record to scratch."
+             aria-valuemin="0" aria-valuemax="30" aria-valuenow="0">
+          <svg id="strobe" viewBox="-100 -100 200 200" aria-hidden="true"></svg>
+          <div id="record" hidden><canvas id="groove" width="960" height="960"></canvas><div id="label"></div></div>
+          <div id="light"></div>
+          <div id="spindle"></div>
+        </div>
+        <svg id="arm" viewBox="0 0 100 100" aria-hidden="true">
+          <circle cx="91" cy="16" r="7.6" class="base"/>
+          <g id="armTurn">
+            <path d="M91 14 L91 56 L79 74" class="tube casing"/>
+            <path d="M91 14 L91 56 L79 74" class="tube"/>
+            <rect x="87.2" y="2.5" width="7.6" height="9" rx="1.2" class="solid"/>
+            <path d="M81.9 72.4 L77.4 80.8 L73.2 78 L78 70.2 Z" class="shell"/>
+            <circle id="grip" cx="78" cy="75.5" r="8"/>
+          </g>
+          <circle cx="91" cy="16" r="4.6" class="solid"/><circle cx="91" cy="16" r="1.7" class="hole"/>
+        </svg>
+      </div>
+      <button id="power" class="key" disabled>Start</button>
+      <div class="fader">
+        <input id="speed" type="range" min="50" max="150" value="100" aria-label="Speed">
+        <label for="speed" id="rpm">33 rpm</label>
+      </div>
+      <div class="fader">
+        <input id="volume" type="range" min="0" max="100" value="85" aria-label="Volume">
+        <label for="volume">Volume</label>
+      </div>
     </div>
-    <svg id="arm" viewBox="0 0 100 100" aria-hidden="true">
-      <g id="armTurn">
-        <path d="M91 14 L91 56 L79 74" fill="none" stroke="var(--ground)" stroke-width="3" stroke-linejoin="round"/>
-        <path d="M91 14 L91 56 L79 74" fill="none" stroke="var(--ink)" stroke-width="1.7" stroke-linejoin="round"/>
-        <rect x="87.6" y="3.5" width="6.8" height="8" rx="1" fill="var(--ink)"/>
-        <path d="M81.6 72.6 L77.4 80.4 L73.6 77.8 L78.3 70.5 Z" fill="var(--accent)"/>
-      </g>
-      <circle cx="91" cy="16" r="5" fill="var(--ink)"/><circle cx="91" cy="16" r="1.8" fill="var(--ground)"/>
-    </svg>
   </section>
 
   <section id="notes" aria-label="Now playing">
     <div id="title">
-      <h2 id="name">Nothing on the turntable</h2>
-      <p id="by">Show an album to the camera, or pick one from the crate.</p>
+      <h2 id="name"></h2>
+      <p id="by">Show an album to the camera, or pull one from the crate.</p>
       <div class="row" id="controls" hidden>
-        <button id="pause">Pause</button>
-        <button id="another">Another song</button>
+        <button id="another" class="key">Another song</button>
         <a id="apple" target="_blank" rel="noopener">Open in Apple Music</a>
       </div>
     </div>
+    <ul id="tips">
+      <li>Drag a cover from the crate onto the turntable.</li>
+      <li>Grab the record while it plays and scratch it.</li>
+      <li>Pick up the needle and drop it anywhere in the song.</li>
+      <li>Slide the speed up or down.</li>
+    </ul>
     <ol id="songs"></ol>
   </section>
 
@@ -66,10 +93,16 @@
     <form id="dig">
       <label for="term">Find or add an album</label>
       <input id="term" autocomplete="off" placeholder="Artist or album">
-      <button>Add to crate</button>
-      <span id="count" role="status"></span>
+      <div class="row">
+        <button class="key">Add to crate</button>
+        <button class="key" type="button" id="surprise">Surprise me</button>
+      </div>
+      <p id="count" role="status"></p>
     </form>
-    <div id="bin"></div>
+    <div id="bin">
+      <div id="shelf" tabindex="0" role="listbox" aria-label="Albums. Use the arrow keys to flick through and Enter to play."></div>
+      <p id="lip"></p>
+    </div>
   </section>
 </main>
 

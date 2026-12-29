@@ -1,6 +1,6 @@
 # Needle Drop
 
-Hold an album cover up to your camera. A record slides out of it, lands on the turntable, and a random song from that album plays. Grab the record with your mouse to scratch it.
+Hold an album cover up to your camera. A record slides out of it, lands on the turntable, and a random song from that album plays.
 
 ![The camera has recognised a cover and a song from it is playing](docs/screenshot.png)
 
@@ -29,6 +29,18 @@ python app.py --phone
 
 Open the `https://` address it prints on a phone that's on the same Wi-Fi. The browser warns about the certificate because your computer made it itself, so choose to continue. Anyone on that Wi-Fi can open the page while it runs.
 
+## Things to play with
+
+- **Scratch.** Grab the record while it plays and move it, backwards too.
+- **Move the needle.** Pick up the red end of the tonearm and drop it anywhere in the song, or beside the record to stop.
+- **Change the speed** with the fader. It clicks into place at 33 rpm.
+- **Flick through the crate** by dragging sideways, or with the arrow keys. Click a cover to play it, or lift it out and drop it on the turntable.
+- **Surprise me** spins the crate and plays whatever it stops on.
+
+The title stretches with the music: bass on the left, treble on the right. The groove on the record is the loudness of the song that's playing, wound into a spiral, so the needle sits on exactly what you're hearing.
+
+If your system is set to reduce motion, the animations are switched off.
+
 ## What it can recognise
 
 Only albums in the crate, the strip of covers at the bottom. It starts with Apple's top 100 albums and the artists in `starter_artists.txt`. To add more, type an artist or album and press **Add to crate**, or edit that file.
@@ -50,7 +62,7 @@ There's no machine-learning model. It's classic computer vision, in `recognizer.
 3. **Check the geometry.** RANSAC looks for one perspective transform (a homography) that carries the cover's spots onto the frame's. Random look-alikes never agree on one.
 4. **Check the picture.** The found cover is flattened and compared as a whole, so a shared logo or sticker isn't enough.
 
-The transform from step 3 also gives the cover's four corners, which is how the frame and the record stick to it on screen.
+The dots that flash on a cover are the spots from step 3 that agreed with each other. The transform also gives the cover's four corners, which is how the frame and the record stick to it on screen.
 
 The scratching works because the disc's angle *is* the song's position. `scratch-worklet.js` reads the audio at whatever speed the disc turns, backwards included.
 
@@ -59,7 +71,11 @@ The scratching works because the disc's angle *is* the song's position. `scratch
 | `app.py` | Web server |
 | `recognizer.py` | Finds a cover in a frame |
 | `crate.py` | Gets albums, covers and songs, and picks page colours from a cover |
-| `static/app.js` | Camera, overlay, turntable and crate |
+| `static/app.js` | What's playing, page colours, and the glue between the rest |
+| `static/camera.js` | Camera, photo, and what's drawn on top of them |
+| `static/deck.js` | Record, tonearm, scratching and faders |
+| `static/shelf.js` | The crate you flick through |
+| `static/title.js` | The title that moves with the music |
 | `static/player.js`, `static/scratch-worklet.js` | Sound |
 
 ### Things to try

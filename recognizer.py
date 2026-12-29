@@ -99,15 +99,20 @@ class Recognizer:
             self._stale = True
 
     def look(self, image, hint=None):
-        """Return {"id", "inliers", "quad"} or None. Quad corners are 0..1 of the frame."""
+        """
+        Return {"id", "inliers", "quad", "spots"}. With no match, id is None and only
+        spots is filled in. Corners and spots are 0..1 of the frame.
+        """
         h, w = image.shape[:2]
         scale = FRAME_SIZE / max(h, w)
         if scale < 1:
             image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         points, desc = describe(gray, FRAME_SPOTS, favour_middle=True)
+        size = gray.shape[1::-1]
+        nothing = {"id": None, "spots": (points[:60] / size).round(4).tolist()}
         if len(points) < 8:
-            return None
+            return nothing
 
         # Already know what's in view? Then only follow that cover. Much faster.
         if hint in self._covers:
@@ -116,7 +121,7 @@ class Recognizer:
                 return found
 
         found = [self._check(i, points, desc, gray, MIN_INLIERS) for i in self._vote(desc)]
-        return max(filter(None, found), key=lambda f: f["inliers"], default=None)
+        return max(filter(None, found), key=lambda f: f["inliers"], default=nothing)
 
     # ---- the two stages ----
 
@@ -162,13 +167,15 @@ class Recognizer:
         if H is None:
             return None
         # Several cover spots can land on one frame spot; count that spot once.
-        inliers = len(np.unique(two[good, 0][mask.ravel() > 0]))
+        agreeing = np.unique(two[good, 0][mask.ravel() > 0])
+        inliers = len(agreeing)
         if inliers < need:
             return None
         quad = _corners(H, gray.shape)
         if quad is None or _likeness(H, gray, small) < MIN_LIKENESS:
             return None
-        return {"id": album_id, "inliers": inliers, "quad": quad}
+        return {"id": album_id, "inliers": inliers, "quad": quad,
+                "spots": (points[agreeing[:80]] / gray.shape[1::-1]).round(4).tolist()}
 
 
 def _likeness(H, gray, small):

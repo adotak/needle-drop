@@ -14,6 +14,7 @@ class Scratch extends AudioWorkletProcessor {
       if (data.seek !== undefined) { this.at = data.seek * sampleRate; this.ended = false; }
       if (data.speed !== undefined) {
         this.target = data.speed;
+        this.playing = !data.hand && data.speed > 0;
         // A hand grabs the disc at once. The motor needs a moment.
         this.grip = 1 - Math.exp(-1 / (sampleRate * (data.hand ? 0.012 : 0.13)));
       }
@@ -35,7 +36,7 @@ class Scratch extends AudioWorkletProcessor {
       }
     }
     if (++this.blocks % 5 === 0) this.port.postMessage({ at: this.at / sampleRate, speed: this.speed });
-    if (this.at >= end && !this.ended && this.target === 1) {
+    if (this.at >= end && !this.ended && this.playing) {
       this.ended = true;
       this.port.postMessage({ ended: true });
     }
