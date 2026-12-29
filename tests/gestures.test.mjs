@@ -11,7 +11,7 @@ const FRAME = 40;       // ms, 25 looks a second
 
 function stage() {
   const log = [], add = name => (...args) => log.push(args.length ? [name, args[0]] : name);
-  const names = ["next", "previous", "toggle", "surprise", "encore", "scratch", "volume", "muffle"];
+  const names = ["next", "previous", "nextAlbum", "previousAlbum", "play", "stop", "surprise", "encore", "bar", "skip", "scratch", "volume", "muffle"];
   const reader = new GestureReader(Object.fromEntries(names.map(n => [n, add(n)])));
   let now = 1000, x = 0, y = 0, seed = 1;
   const shake = () => { seed = (seed * 16807) % 2147483647; return (seed / 2147483647 - 0.5) * 0.004; };
@@ -33,8 +33,7 @@ function stage() {
 const count = (log, name) => log.filter(e => e === name || e[0] === name).length;
 
 test("knows each shape", () => {
-  for (const name of ["palm", "fist", "point", "horns", "peace", "pinch"]) assert.equal(poseOf(HANDS[name]), name);
-  assert.equal(poseOf(HANDS.thumbsUp), "other");
+  for (const name of Object.keys(HANDS)) assert.equal(poseOf(HANDS[name]), name);
 });
 
 test("a swipe changes the song once, and bringing the hand back doesn't undo it", () => {
@@ -53,15 +52,27 @@ test("drifting slowly or moving up and down isn't a swipe", () => {
   assert.equal(count(stage().show("palm", 300, 0.5, 3).log, "next"), 0);
 });
 
-test("an open hand held still stops or starts, once", () => {
-  assert.deepEqual(stage().show("palm", 600).log, []);
-  assert.deepEqual(stage().show("palm", 4000).log, ["toggle"]);
-  assert.deepEqual(stage().show("palm", 1500).show("fist", 300).show("palm", 1500).log.filter(e => e === "toggle").length, 2);
+test("an open hand held still does nothing", () => {
+  assert.deepEqual(stage().show("palm", 5000).log, []);
 });
 
-test("peace and horns", () => {
+test("two fingers swiping change the album, and held still pick a surprise", () => {
+  assert.deepEqual(stage().show("peace", 250).show("peace", 280, 3).show("peace", 1500).log, ["nextAlbum"]);
+  assert.deepEqual(stage().show("peace", 250).show("peace", 280, -3).log, ["previousAlbum"]);
   assert.deepEqual(stage().show("peace", 3000).log, ["surprise"]);
+});
+
+test("held shapes happen once each time you make them", () => {
+  assert.deepEqual(stage().show("thumbDown", 350).log, []);
+  assert.deepEqual(stage().show("thumbDown", 3000).show("thumbUp", 3000).log, ["stop", "play"]);
   assert.deepEqual(stage().show("horns", 3000).log, ["encore"]);
+  assert.deepEqual(stage().show("shaka", 3000).log, ["bar"]);
+});
+
+test("pointing sideways skips, again and again", () => {
+  const s = stage().show("right", 1600);
+  assert.ok(count(s.log, "skip") >= 2 && s.log.every(e => e[1] === 1), JSON.stringify(s.log));
+  assert.ok(stage().show("left", 600).log.every(e => e[1] === -1));
 });
 
 test("a fist muffles until it opens or leaves", () => {

@@ -13,12 +13,15 @@ How it works, in four steps:
    and counts how many spots agree with it (the inliers).
 4. Random look-alike spots never agree on a transform. A real cover does. So enough
    inliers means a match, and the transform tells us where its four corners are.
+   Weak evidence also adds up: a blurry frame that nearly matches makes the next
+   nearly matching frame count for more.
 5. Different albums can share a logo or a "Parental Advisory" sticker, and that part
    alone would pass step 4. So we flatten the found cover and compare the whole
    picture with the original too.
 """
 
 import threading
+import time
 
 import cv2
 import numpy as np
@@ -29,9 +32,13 @@ COVER_SPOTS = 500       # spots kept per cover, used for the careful check
 VOTE_SPOTS = 150        # the strongest of those, used for the quick vote
 FRAME_SPOTS = 600       # spots kept per camera frame
 FRAME_VOTERS = 300      # the strongest of those get to vote
-SHORTLIST = 5           # covers that go from the vote to the careful check
+SHORTLIST = 8           # covers that go from the vote to the careful check
 MIN_INLIERS = 14        # lower = recognises more, but starts inventing matches
 MIN_INLIERS_TRACKING = 9   # we already know the album, we only need its corners
+MIN_INLIERS_SUM = 22    # or: two weaker looks in a row that add up to this
+MEMORY = 1.6            # seconds that weaker looks are remembered
+CELLS = 256             # the spots are sorted into this many groups of look-alikes...
+VISIT = 8               # ...and each frame spot is compared with only its nearest groups
 MIN_LIKENESS = 0.45     # how alike the whole pictures must be, from -1 to 1
 SMALL = 48              # size of the picture used for that comparison
 RATIO = 0.80            # Lowe's ratio test: best match must clearly beat the second
@@ -84,10 +91,14 @@ def unpack(packed):
 class Recognizer:
     def __init__(self):
         self._covers = {}       # album id -> (points, packed descriptions, small picture)
-        self._ids = []          # row in the vote -> album id
+        self._ids = []          # number used below -> album id
         self._bank = np.zeros((0, 128), np.float32)   # every cover's vote spots
         self._owner = np.zeros(0, np.int32)           # which album owns each row
         self._stale = False
+        self._centres = None    # one typical spot per group
+        self._cell = np.zeros(0, np.int32)            # which group each row is in
+        self._trained_on = 0
+        self._memory = {}       # album id -> (votes, inliers, time, misses) from recent looks
         self._lock = threading.Lock()
 
     def __len__(self):
@@ -120,32 +131,83 @@ class Recognizer:
             if found:
                 return found
 
-        found = [self._check(i, points, desc, gray, MIN_INLIERS) for i in self._vote(desc)]
-        return max(filter(None, found), key=lambda f: f["inliers"], default=nothing)
+        now = time.monotonic()
+        past = {i: m for i, m in list(self._memory.items()) if now - m[2] < MEMORY}
+        votes = self._vote(desc)
+        for i, (old, _, _, misses) in past.items():
+            # A busy background keeps voting for the same wrong covers. Once checked and
+            # ruled out, they step back so that others get a turn.
+            votes[i] = (votes.get(i, 0) + 0.6 * old) * 0.4 ** misses
+        self._memory = past
+        best = nothing
+        for i in sorted(votes, key=votes.get, reverse=True)[:SHORTLIST]:
+            found = self._check(i, points, desc, gray, MIN_INLIERS_TRACKING)
+            before = past[i][1] if i in past else 0
+            misses = 0 if found else min(2, (past[i][3] if i in past else 0) + 1)
+            past[i] = (votes[i], found["inliers"] if found else 0, now, misses)
+            if not found:
+                continue
+            total = found["inliers"] + before
+            if found["inliers"] < MIN_INLIERS and total < MIN_INLIERS_SUM:
+                continue
+            if found["inliers"] > best.get("inliers", 0):
+                best = found
+                if found["inliers"] >= 40:
+                    break               # no need to look at the others
+        return best
 
     # ---- the two stages ----
 
+    def _refresh(self):
+        """Take in covers that were added since the last look."""
+        ids = list(self._covers)
+        new = ids[len(self._ids):]
+        parts = [self._covers[i][1][:VOTE_SPOTS] for i in new]
+        rows = unpack(np.concatenate(parts))
+        owner = np.repeat(np.arange(len(self._ids), len(ids), dtype=np.int32), [len(p) for p in parts])
+        bank, owner = np.concatenate([self._bank, rows]), np.concatenate([self._owner, owner])
+
+        if len(bank) > 3 * self._trained_on:        # the crate has grown a lot: regroup
+            sample = bank[np.random.default_rng(7).permutation(len(bank))[:20000]]
+            cv2.setRNGSeed(7)
+            stop = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 8, 1e-3)
+            count = min(CELLS, max(1, len(sample) // 8))
+            _, _, self._centres = cv2.kmeans(sample, count, None, stop, 1, cv2.KMEANS_RANDOM_CENTERS)
+            self._trained_on = len(bank)
+            cell = (bank @ self._centres.T).argmax(axis=1).astype(np.int32)
+        else:
+            cell = np.concatenate([self._cell, (rows @ self._centres.T).argmax(axis=1).astype(np.int32)])
+        order = np.argsort(cell, kind="stable")     # so each group is one unbroken block
+        self._ids, self._bank, self._owner, self._cell = ids, bank[order], owner[order], cell[order]
+        self._stale = False
+
     def _vote(self, desc):
+        """Return {album id: votes} for the covers that look familiar."""
         with self._lock:
             if self._stale:
-                self._ids = list(self._covers)
-                parts = [self._covers[i][1][:VOTE_SPOTS] for i in self._ids]
-                self._bank = unpack(np.concatenate(parts))
-                self._owner = np.repeat(np.arange(len(parts), dtype=np.int32),
-                                        [len(p) for p in parts])
-                self._stale = False
-            ids, bank, owner = self._ids, self._bank, self._owner
+                self._refresh()
+            ids, bank, owner, cell, centres = self._ids, self._bank, self._owner, self._cell, self._centres
         if not len(bank):
-            return []
+            return {}
         desc = desc[:FRAME_VOTERS]
-        similarity = desc @ bank.T
-        best = similarity.argmax(axis=1)
-        strength = similarity[np.arange(len(desc)), best]
+        starts = np.searchsorted(cell, np.arange(len(centres) + 1))
+        visit = min(VISIT, len(centres))
+        nearest = np.argpartition(-(desc @ centres.T), visit - 1, axis=1)[:, :visit]
+        strength, best = np.zeros(len(desc), np.float32), np.zeros(len(desc), np.int64)
+        for c in np.unique(nearest):
+            start, end = starts[c], starts[c + 1]
+            if start == end:
+                continue
+            who = np.nonzero((nearest == c).any(axis=1))[0]
+            similarity = desc[who] @ bank[start:end].T
+            top = similarity.argmax(axis=1)
+            value = similarity[np.arange(len(who)), top]
+            better = value > strength[who]
+            strength[who[better]], best[who[better]] = value[better], start + top[better]
         # Weak matches still count, just for less.
-        votes = np.bincount(owner[best], weights=np.clip(strength - 0.75, 0, None),
-                            minlength=len(ids))
-        top = np.argsort(-votes)[:SHORTLIST]
-        return [ids[i] for i in top if votes[i] > 0]
+        votes = np.bincount(owner[best], weights=np.clip(strength - 0.75, 0, None), minlength=len(ids))
+        top = np.argsort(-votes)[:SHORTLIST * 3]
+        return {ids[i]: float(votes[i]) for i in top if votes[i] > 0}
 
     def _check(self, album_id, points, desc, gray, need):
         cover_points, packed, small = self._covers[album_id]

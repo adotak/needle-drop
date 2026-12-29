@@ -2,9 +2,9 @@
 // Click one to play it, or lift it out and drop it on the turntable.
 
 const shelf = document.getElementById("shelf"), lip = document.getElementById("lip");
-const plinth = document.getElementById("plinth");
+const deck = document.getElementById("deck");
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const TILT = 64, STEP = 40;         // degrees a cover is turned, pixels between covers
+const SMALL = 0.8;                  // size of the covers that aren't in the middle
 
 export class Shelf {
   #list = []; #items = new Map(); #at = 0; #goal = 0; #drawn = null; #playing = null; #touched = false; #spinning = false;
@@ -19,7 +19,7 @@ export class Shelf {
       const move = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : pageScrolls ? 0 : e.deltaY;
       if (!move) return;
       e.preventDefault();
-      this.#go(this.#goal + move / 60);
+      this.#go(this.#goal + move / 90);
     }, { passive: false });
     shelf.onkeydown = e => {
       const jump = { ArrowLeft: -1, ArrowRight: 1, PageUp: -10, PageDown: 10, Home: -1e9, End: 1e9 }[e.key];
@@ -40,9 +40,21 @@ export class Shelf {
   }
 
   // Go somewhere with covers on both sides.
-  centre() {
-    this.#goal = Math.max(0, Math.min(12, (this.#list.length - 1) >> 1));
+  centre(at = 12) {
+    this.#goal = Math.max(0, Math.min(at, this.#list.length - 1));
     this.#at = Math.min(this.#at, this.#goal + 30);     // don't fly past hundreds of covers
+  }
+
+  // The next or previous album, seen from the one that's playing.
+  step(by) {
+    const at = this.#list.findIndex(a => a.id === this.#playing);
+    this.#play(Math.max(0, Math.min(this.#list.length - 1, (at < 0 ? Math.round(this.#goal) : at) + by)));
+  }
+
+  // Puts an album in the middle and plays it.
+  play(id) {
+    const i = this.#list.findIndex(a => a.id === id);
+    if (i >= 0) this.#play(i);
   }
 
   mark(id) {
@@ -63,7 +75,7 @@ export class Shelf {
     let to = Math.floor(Math.random() * n);
     if (n > 1 && this.#list[to].id === this.#playing) to = (to + 1) % n;
     if (!calm) {
-      const start = performance.now(), time = 1500;
+      const start = performance.now(), time = 1200;
       await new Promise(done => {
         const step = now => {
           const t = Math.min(1, (now - start) / time), ease = 1 - (1 - t) ** 4;
@@ -85,14 +97,13 @@ export class Shelf {
     this.#drawn = this.#at;
 
     const size = parseFloat(getComputedStyle(shelf).getPropertyValue("--s"));
-    const reach = Math.ceil((shelf.clientWidth / 2 - size) / STEP) + 5;
+    const reach = Math.ceil(shelf.clientWidth / 2 / (size * 0.88)) + 1;
     const seen = new Set();
     for (let i = Math.max(0, Math.floor(this.#at - reach)); i <= Math.min(this.#list.length - 1, this.#at + reach); i++) {
       const album = this.#list[i], el = this.#item(album), d = i - this.#at;
-      const side = Math.sign(d), near = Math.min(1, Math.abs(d)), far = Math.max(0, Math.abs(d) - 1);
-      const x = side * (near * size * 0.8 + far * STEP);
-      el.style.transform = `translate3d(${x}px, 0, ${-near * size * 0.55}px) rotateY(${-side * near * TILT}deg)`;
-      el.style.zIndex = 1000 - Math.round(Math.abs(d) * 4);
+      const near = Math.min(1, Math.abs(d));
+      const x = Math.sign(d) * (near * size * 0.12 + Math.abs(d) * size * 0.88);
+      el.style.transform = `translate(${x}px, 0) scale(${1 - near * (1 - SMALL)})`;
       el.dataset.i = i;
       el.ariaSelected = near < 0.5;
       seen.add(album.id);
@@ -144,7 +155,7 @@ export class Shelf {
     shelf.setPointerCapture(e.pointerId);
 
     const over = m => {
-      const box = plinth.getBoundingClientRect();
+      const box = deck.getBoundingClientRect();
       return m.clientX > box.left && m.clientX < box.right && m.clientY > box.top && m.clientY < box.bottom;
     };
     const move = m => {
@@ -166,12 +177,12 @@ export class Shelf {
       speed = speed * 0.6 + (m.clientX - last.x) / ms * 0.4;
       last = { x: m.clientX, time: m.timeStamp };
       if (mode === "flick") {
-        this.#go(start.at - dx / 62);
+        this.#go(start.at - dx / 100);
         this.#at = this.#goal;
       } else {
-        ghost.style.transform = `translate(${m.clientX - 85}px, ${m.clientY - 85}px) rotate(${Math.max(-18, Math.min(18, speed * 14))}deg)`;
+        ghost.style.transform = `translate(${m.clientX - 75}px, ${m.clientY - 75}px) rotate(${Math.max(-18, Math.min(18, speed * 14))}deg)`;
         ghost.style.left = ghost.style.top = 0;
-        plinth.classList.toggle("wants", over(m));
+        deck.classList.toggle("wants", over(m));
       }
     };
     const up = async m => {
@@ -179,7 +190,7 @@ export class Shelf {
       shelf.removeEventListener("pointerup", up);
       shelf.removeEventListener("pointercancel", up);
       shelf.classList.remove("dragging");
-      plinth.classList.remove("wants");
+      deck.classList.remove("wants");
       if (mode === "flick") this.#go(Math.round(this.#goal - (m.timeStamp - last.time < 80 ? speed * 5 : 0)));
       if (!mode && el && m.type === "pointerup") this.#play(+el.dataset.i);
       if (mode === "lift") {

@@ -12,111 +12,123 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+<svg hidden>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 4.5h4.2v15H6zM13.8 4.5H18v15h-4.2z"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 5v14l10-7zM16.5 5H19v14h-2.5z"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 5v14L9 12zM5 5h2.5v14H5z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 6h16v2.200H4zM4 11h16v2.200H4zM4 16h10v2.200H4z"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4.500v-15L8 9zM15.500 8.500a5 5 0 0 1 0 7M17.800 6a8.500 8.500 0 0 1 0 12" fill-rule="evenodd"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path class="line" d="M6 9.500l6 6 6-6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path class="line" d="M6.500 6.500l11 11M17.500 6.500l-11 11"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path class="line" d="M9.500 5H5.500v13.500H19V14.500M13 5h6v6M19 5l-8.500 8.500"/></symbol>
+  <symbol id="i-dice" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M6.500 4h11A2.500 2.500 0 0 1 20 6.500v11a2.500 2.500 0 0 1-2.500 2.500h-11A2.500 2.500 0 0 1 4 17.500v-11A2.500 2.500 0 0 1 6.500 4zM8.500 7a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3zM12 10.500a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3zM15.500 14a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3z"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path class="line" d="M7.500 12.500V6.800M10.700 11V4.500M14 11V5.200M17.200 12.500V8M7.500 12.500l-2.300-2.200M7.500 12.500v2.500c0 3 2 5 4.800 5s4.900-2 4.900-5v-2.500"/></symbol>
+</svg>
+
+<header>
+  <strong>Needle Drop</strong>
+  <form id="dig" role="search">
+    <input id="term" aria-label="Find or add an album" autocomplete="off" placeholder="Find or add an album">
+    <button class="plain" type="button" id="more" hidden>Find more</button>
+    <button class="icon" type="button" id="surprise" aria-label="Surprise me" title="Surprise me"><svg><use href="#i-dice"/></svg></button>
+  </form>
+  <p id="count" role="status"></p>
+  <button id="full" class="switch" aria-pressed="false"><i></i>Full songs</button>
+</header>
+
 <main>
   <section id="stage" aria-label="Camera">
     <video id="video" playsinline muted hidden></video>
     <img id="photo" alt="Your photo" hidden>
-    <canvas id="spots" aria-hidden="true"></canvas>
+    <canvas id="ink" aria-hidden="true"></canvas>
 
     <!-- Laid over the picture. camera.js bends it to sit exactly on the cover. -->
     <div id="sleeve" hidden>
       <div id="frame"></div>
       <div id="slot"><div class="disc"></div></div>
     </div>
+    <button id="focus" aria-label="Stop looking only here" hidden></button>
 
     <div id="invite">
-      <div id="demo" aria-hidden="true">
-        <div class="disc"></div>
-        <div id="card"></div>
-        <div id="finder"></div>
+      <div>
+        <h1>Hold up an album. Hear&nbsp;it.</h1>
+        <div class="row">
+          <button id="open" class="key">Open the camera</button>
+          <label class="key quiet" for="file">Use a photo</label>
+        </div>
       </div>
-      <h1>Hold up an album. Hear&nbsp;it.</h1>
-      <div class="row">
-        <button id="open" class="key big">Open the camera</button>
-        <label class="key big" for="file">Use a photo</label>
-      </div>
+      <div id="demo" aria-hidden="true"><div class="disc"></div><div id="card"></div></div>
     </div>
 
     <p id="hint" role="status"></p>
-    <ul id="guide" aria-label="Hand gestures" hidden></ul>
-    <p id="guideNote" role="status"></p>
     <p id="cue" role="status" hidden></p>
     <div id="tools" hidden>
-      <button id="gestures" class="key">Turn gestures on</button>
-      <button id="close" class="key">Close camera</button>
+      <button id="gestures" class="icon" aria-label="Hand gestures" title="Hand gestures"><svg><use href="#i-hand"/></svg></button>
+      <button id="close" class="icon" aria-label="Close" title="Close"><svg><use href="#i-close"/></svg></button>
     </div>
   </section>
 
   <section id="deck" aria-label="Turntable">
-    <div id="plinth">
-      <div id="bed">
-        <div id="platter" tabindex="0" role="slider" aria-label="Song position. Drag the record to scratch."
-             aria-valuemin="0" aria-valuemax="30" aria-valuenow="0">
-          <svg id="strobe" viewBox="-100 -100 200 200" aria-hidden="true"></svg>
-          <div id="record" hidden><canvas id="groove" width="960" height="960"></canvas><div id="label"></div></div>
-          <div id="light"></div>
-          <div id="spindle"></div>
-        </div>
-        <svg id="arm" viewBox="0 0 100 100" aria-hidden="true">
-          <circle cx="91" cy="16" r="7.6" class="base"/>
-          <g id="armTurn">
-            <path d="M91 14 L91 56 L79 74" class="tube casing"/>
-            <path d="M91 14 L91 56 L79 74" class="tube"/>
-            <rect x="87.2" y="2.5" width="7.6" height="9" rx="1.2" class="solid"/>
-            <path d="M81.9 72.4 L77.4 80.8 L73.2 78 L78 70.2 Z" class="shell"/>
-            <circle id="grip" cx="78" cy="75.5" r="8"/>
-          </g>
-          <circle cx="91" cy="16" r="4.6" class="solid"/><circle cx="91" cy="16" r="1.7" class="hole"/>
-        </svg>
+    <div id="bed">
+      <div id="platter" tabindex="0" role="slider" aria-label="Song position. Click to stop or start, drag to scratch."
+           aria-valuemin="0" aria-valuemax="30" aria-valuenow="0">
+        <div id="record" hidden><canvas id="groove" width="960" height="960"></canvas><div id="label"></div></div>
+        <div id="light"></div>
       </div>
-      <button id="full" class="key" aria-pressed="false"><i></i>Full songs</button>
-      <button id="power" class="key" disabled>Start</button>
-      <div class="fader">
-        <input id="speed" type="range" min="50" max="150" value="100" aria-label="Speed">
-        <label for="speed" id="rpm">33 rpm</label>
-      </div>
-      <div class="fader">
-        <input id="volume" type="range" min="0" max="100" value="85" aria-label="Volume">
-        <label for="volume">Volume</label>
-      </div>
+      <svg id="arm" viewBox="0 0 100 100" aria-hidden="true">
+        <g id="armTurn">
+          <path d="M91 16 L91 56 L79 74" class="tube"/>
+          <path d="M81.4 72.8 L77.4 80 L73.8 77.6 L78.2 70.800 Z" class="shell"/>
+          <circle id="grip" cx="78" cy="75.5" r="8"/>
+        </g>
+        <circle cx="91" cy="16" r="4.400" class="pivot"/>
+      </svg>
     </div>
-  </section>
-
-  <section id="notes" aria-label="Now playing">
-    <div id="title">
-      <h2 id="name"></h2>
-      <p id="by">Show an album to the camera, or pull one from the crate.</p>
-      <div class="row" id="controls" hidden>
-        <button id="another" class="key">Another song</button>
-        <a id="open-in" target="_blank" rel="noopener"><img id="theirs" alt="" hidden><span></span></a>
-        <button id="disconnect" class="plain" hidden>Disconnect Spotify</button>
-      </div>
-    </div>
-    <ul id="tips">
-      <li>Drag a cover from the crate onto the turntable.</li>
-      <li>Grab the record while it plays and scratch it.</li>
-      <li>Pick up the needle and drop it anywhere in the song.</li>
-      <li>Slide the speed up or down.</li>
-    </ul>
-    <ol id="songs"></ol>
+    <h2 id="name"></h2>
+    <p id="by"></p>
   </section>
 
   <section id="crate" aria-label="Crate">
-    <form id="dig">
-      <label for="term">Find or add an album</label>
-      <input id="term" autocomplete="off" placeholder="Artist or album">
-      <div class="row">
-        <button class="key">Add to crate</button>
-        <button class="key" type="button" id="surprise">Surprise me</button>
-      </div>
-      <p id="count" role="status"></p>
-    </form>
-    <div id="bin">
-      <div id="shelf" tabindex="0" role="listbox" aria-label="Albums. Use the arrow keys to flick through and Enter to play."></div>
-      <p id="lip"></p>
-    </div>
+    <div id="shelf" tabindex="0" role="listbox" aria-label="Albums. Use the arrow keys to flick through and Enter to play."></div>
+    <p id="lip"></p>
   </section>
 </main>
+
+<section id="bar" aria-label="Player" hidden>
+  <div id="slide" title="Slide sideways to change the song">
+    <div id="now"><img id="art" alt=""><div><b id="song"></b><span id="who"></span></div></div>
+  </div>
+  <div id="middle">
+    <div class="row">
+      <button class="icon" id="previous" aria-label="Previous song" title="Previous song"><svg><use href="#i-back"/></svg></button>
+      <button class="icon" id="power" aria-label="Play" title="Play" disabled><svg><use href="#i-play"/></svg></button>
+      <button class="icon" id="another" aria-label="Next song" title="Next song"><svg><use href="#i-next"/></svg></button>
+    </div>
+    <div id="line"><time id="gone">0:00</time><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Song position"><time id="whole">0:30</time></div>
+  </div>
+  <div id="extras">
+    <label id="speedBox" title="Speed"><span id="rpm">33 rpm</span><input id="speed" type="range" min="50" max="150" value="100" aria-label="Speed"></label>
+    <label title="Volume"><svg><use href="#i-sound"/></svg><input id="volume" type="range" min="0" max="100" value="85" aria-label="Volume"></label>
+    <button class="icon" id="list" aria-label="Songs on this album" title="Songs on this album" aria-expanded="false"><svg><use href="#i-list"/></svg></button>
+    <a class="icon" id="open-in" target="_blank" rel="noopener"><svg><use href="#i-out"/></svg></a>
+    <button class="icon" id="tuck" aria-label="Hide the player" title="Hide the player"><svg><use href="#i-down"/></svg></button>
+  </div>
+</section>
+<button id="untuck" aria-label="Show the player" title="Show the player" hidden><img alt=""></button>
+
+<section id="sheet" aria-label="Songs" hidden>
+  <ol id="songs"></ol>
+  <button id="disconnect" class="plain" hidden>Disconnect Spotify</button>
+</section>
+
+<dialog id="guide" aria-labelledby="guideTitle">
+  <div class="row"><h2 id="guideTitle">Hand gestures</h2>
+    <button id="gestureSwitch" class="switch" aria-pressed="false"><i></i><span></span></button>
+    <button id="guideClose" class="icon" aria-label="Close" title="Close"><svg><use href="#i-close"/></svg></button></div>
+  <ul id="hands"></ul>
+  <p>Put the cover down first, and keep your whole hand in the picture.</p>
+</dialog>
 
 <dialog id="setup" aria-labelledby="setupTitle">
   <h2 id="setupTitle">Play full songs with Spotify</h2>

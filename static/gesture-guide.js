@@ -1,80 +1,77 @@
-// The strip of little hands along the top of the camera, and the big words that confirm
-// what a gesture just did.
+// The page of gestures, and the short words that confirm one.
 
 const $ = id => document.getElementById(id);
-const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // Finger tips for a hand drawn in a 48 x 48 box: index, middle, ring, little, then the thumb.
 // null is a finger folded into the palm.
-const OPEN = [[14, 9], [22, 5], [30, 7], [38, 13]], AWAY = [5, 27], IN = [27, 33];
+const OPEN = [[14, 9], [22, 5], [30, 7], [38, 13]], AWAY = [5, 27], IN = [27, 33], NONE = [null, null, null, null];
+const SIDEWAYS = "M2 45H15M2 45l3.5-3M2 45l3.5 3M46 45H33M46 45l-3.5-3M46 45l-3.5 3";
 const HANDS = [
-  { pose: "swipe", does: "Change song", how: "Swipe an open hand left or right", tips: OPEN, thumb: AWAY, extra: "M2 44H16M2 44l4-3.5M2 44l4 3.5M46 44H32M46 44l-4-3.5M46 44l-4 3.5" },
-  { pose: "palm", does: "Stop or start", how: "Hold up an open hand", tips: OPEN, thumb: AWAY },
-  { pose: "pinch", does: "Scratch", how: "Pinch, then move sideways", tips: [[10, 16], [22, 5], [30, 7], [38, 13]], thumb: [9, 19] },
-  { pose: "point", does: "Volume", how: "Point one finger up, then raise or lower your hand", tips: [[16, 4], null, null, null], thumb: IN, extra: "M43 6V20M43 6l-3.5 4M43 6l3.5 4M43 20l-3.5-4M43 20l3.5-4" },
-  { pose: "fist", does: "Muffle", how: "Make a fist, and open it to let the music back", tips: [null, null, null, null], thumb: IN },
-  { pose: "peace", does: "Surprise me", how: "Hold up two fingers", tips: [[13, 6], [28, 5], null, null], thumb: IN },
-  { pose: "horns", does: "Play again", how: "Hold up your index and little finger", tips: [[14, 6], null, null, [37, 8]], thumb: IN },
+  { poses: ["palm", "flat"], does: "Change song", how: "Swipe an open hand", tips: OPEN, thumb: AWAY, extra: SIDEWAYS },
+  { poses: ["thumbUp"], does: "Play", how: "Thumbs up", side: true },
+  { poses: ["thumbDown"], does: "Stop", how: "Thumbs down", side: true, turn: "scale(1 -1)" },
+  { poses: ["point"], does: "Volume", how: "One finger up, move up or down", tips: [[16, 4], null, null, null], thumb: IN, extra: "M43 6V20M43 6l-3.5 4M43 6l3.500 4M43 20l-3.500-4M43 20l3.500-4" },
+  { poses: ["left", "right"], does: "Skip 10 seconds", how: "Point left or right", tips: [[16, 4], null, null, null], thumb: IN, turn: "rotate(90)" },
+  { poses: ["peace"], does: "Surprise album", how: "Hold up two fingers", tips: [[13, 6], [28, 5], null, null], thumb: IN },
+  { poses: [], does: "Change album", how: "Swipe two fingers", tips: [[13, 6], [28, 5], null, null], thumb: IN, extra: SIDEWAYS },
+  { poses: ["pinch"], does: "Scratch or wind", how: "Pinch and move sideways", tips: [[10, 16], [22, 5], [30, 7], [38, 13]], thumb: [9, 19] },
+  { poses: ["fist"], does: "Muffle", how: "Make a fist", tips: NONE, thumb: IN },
+  { poses: ["horns"], does: "Play again", how: "Rock horns", tips: [[14, 6], null, null, [37, 8]], thumb: IN },
+  { poses: ["shaka"], does: "Show or hide player", how: "Thumb and little finger out", tips: [null, null, null, [42, 15]], thumb: [3, 24] },
 ];
 
-function drawHand({ tips, thumb, extra }) {
-  const knuckle = i => [16 + i * 6.2, 25 + (i === 3 ? 1.5 : 0)];
+function drawHand({ tips, thumb, extra, side, turn = "" }) {
+  if (side) return `<svg viewBox="0 0 48 48" aria-hidden="true"><g transform="translate(24 24) ${turn} translate(-24 -24)">
+    <path class="hand" d="M8 24V40"/><path class="hand palm" d="M18 24H37V40H18Z"/><path class="hand" d="M19 25L24 17V8"/>
+    <path class="thumb" d="M30 27.5H41M30 32H41M30 36.5H41"/></g></svg>`;
   const fingers = tips.map((tip, i) => {
-    const [x, y] = knuckle(i), [tx, ty] = tip ?? [x, y - 3];
+    const x = 16 + i * 6.2, y = 25 + (i === 3 ? 1.5 : 0), [tx, ty] = tip ?? [x, y - 3];
     return `<path d="M${x} ${y + 6}L${x} ${y}L${tx} ${ty}"/>`;
   }).join("");
-  return `<svg viewBox="0 0 48 48" aria-hidden="true"><g class="hand">
+  return `<svg viewBox="0 0 48 48" aria-hidden="true"><g transform="translate(24 24) ${turn} translate(-24 -24)"><g class="hand">
     <path class="palm" d="M15 27H35V37Q35 41 30 41H21Q15 41 15 36Z"/>${fingers}</g>
-    <path class="${thumb === IN ? "thumb over" : "hand"}" d="M17 37L${thumb === IN ? "19 34" : "11 33"}L${thumb.join(" ")}"/>
+    <path class="${thumb === IN ? "thumb" : "hand"}" d="M17 37L${thumb === IN ? "19 34" : "11 33"}L${thumb.join(" ")}"/></g>
     ${extra ? `<path class="extra" d="${extra}"/>` : ""}</svg>`;
 }
 
-const items = new Map();
-let shrink = 0;
-
-for (const hand of HANDS) {
-  const li = document.createElement("li");
+const items = HANDS.map(hand => {
+  const li = document.createElement("li"), text = document.createElement("div"), how = document.createElement("small");
   li.innerHTML = drawHand(hand);
-  const name = document.createElement("span");
-  name.textContent = hand.does;
-  li.append(name);
-  li.title = hand.how;
-  items.set(hand.pose, li);
-  $("guide").append(li);
-}
+  how.textContent = hand.how;
+  text.append(hand.does, how);
+  li.append(text);
+  $("hands").append(li);
+  return [hand.poses, li];
+});
 
-const MESSAGES = {
-  loading: "Getting hand gestures ready. The first time takes a moment.",
-  slow: "Hand gestures need a faster computer, so they're off. Everything else still works.",
-  failed: "The hand tracker didn't load. Check your internet, then turn gestures on again.",
-};
+$("gestures").onclick = () => $("guide").showModal();
+$("guideClose").onclick = () => $("guide").close();
+$("guide").onclick = e => { if (e.target === $("guide")) $("guide").close(); };
 
-export function showGuide(state) {
-  $("guide").hidden = state !== "on";
-  $("guideNote").textContent = MESSAGES[state] ?? "";
-  $("gestures").textContent = state === "on" || state === "loading" ? "Turn gestures off" : "Turn gestures on";
-  clearTimeout(shrink);
-  $("guide").classList.remove("small");
-  // Once you've had time to read it, it shrinks to the pictures.
-  if (state === "on") shrink = setTimeout(() => $("guide").classList.add("small"), 15000);
-  if (state === "slow" || state === "failed") shrink = setTimeout(() => { $("guideNote").textContent = ""; }, 9000);
+const WORDS = { off: "Off", loading: "Loading...", on: "On", slow: "Computer too slow", failed: "Didn't load. Try again" };
+
+export function showState(state) {
+  $("gestureSwitch").lastElementChild.textContent = WORDS[state];
+  $("gestureSwitch").setAttribute("aria-pressed", state === "on" || state === "loading");
+  $("gestures").classList.toggle("on", state === "on");
 }
 
 export function light(pose) {
-  for (const [name, li] of items) li.classList.toggle("now", name === pose);
+  if ($("guide").open) for (const [poses, li] of items) li.classList.toggle("now", poses.includes(pose));
 }
 
-// Big words over the camera. `from` is the side they come in from: -1, 0 or 1.
+// Says what a gesture did. `from` is the side the words come in from: -1, 0 or 1.
 let gone = 0;
-export function cue(text, from = 0, live = false) {
+export function cue(text, { from = 0, live = false, art = null } = {}) {
   const el = $("cue");
   clearTimeout(gone);
   const fresh = el.hidden || !live;
-  el.textContent = text;
+  if (fresh || el.lastChild?.textContent !== text) {
+    el.replaceChildren(text);
+    if (art) { const img = new Image(); img.src = art; img.alt = ""; el.prepend(img); }
+  }
   el.hidden = false;
-  gone = setTimeout(() => { el.hidden = true; }, live ? 500 : 1100);
-  if (fresh && !calm) el.animate([
-    { transform: `translateX(${from * 60}%) scale(${from ? 1 : 0.6})`, opacity: 0 },
-    { transform: "none", opacity: 1 },
-  ], { duration: 220, easing: "cubic-bezier(.2, .9, .3, 1.2)" });
+  gone = setTimeout(() => { el.hidden = true; }, live ? 600 : 1200);
+  if (fresh && !reduced) el.animate([{ transform: `translateX(${from * 50}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 200, easing: "ease-out" });
 }

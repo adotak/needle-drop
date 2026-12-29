@@ -20,26 +20,39 @@ export function poseOf(p) {
     far(p[tip], p[0]) > 1.1 * far(p[MIDDLES[i]], p[0]) && far(p[tip], p[KNUCKLES[i]]) > 0.5 * size);
   const out = [index, middle, ring, little].filter(Boolean).length;
   const upright = p[0][1] - p[9][1] > 0.5 * far(p[0], p[9]);
-  const pinching = far(p[4], p[8]) < 0.3 * size;
+  // Folded, the thumb lies on the fingers' middle joints.
+  const thumb = MIDDLES.every(i => far(p[4], p[i]) > 0.55 * size);
+  const lean = (from, to) => [(p[to][0] - p[from][0]) / size, (p[to][1] - p[from][1]) / size];
 
-  if (pinching && middle && ring) return "pinch";
+  if (far(p[4], p[8]) < 0.3 * size && middle && ring) return "pinch";
   if (out === 4) return upright ? "palm" : "flat";
-  if (!upright) return "other";             // hands hanging down or pointing sideways
+  if (out === 0 && thumb) {
+    const [x, y] = lean(2, 4);
+    if (Math.abs(y) > 1.2 * Math.abs(x)) return y < 0 ? "thumbUp" : "thumbDown";
+    return "other";
+  }
+  if (index && out === 1) {
+    const [x, y] = lean(5, 8);
+    if (Math.abs(x) > 1.4 * Math.abs(y)) return x > 0 ? "right" : "left";
+    return y < 0 ? "point" : "other";
+  }
+  if (!upright) return "other";             // hands hanging down
+  if (little && out === 1 && thumb) return "shaka";
   if (index && little && !middle && !ring) return "horns";
   if (index && middle && !ring && !little) return "peace";
-  if (index && out === 1) return "point";
-  // In a fist the thumb lies on the folded fingers. Sticking out, it's a thumbs up.
-  if (out === 0 && MIDDLES.some(i => far(p[4], p[i]) < 0.55 * size)) return "fist";
-  return "other";
+  return out === 0 ? "fist" : "other";
 }
 
 const SETTLE = 110;                         // ms a shape must last before we believe it
-const HOLD = { palm: 800, peace: 650, horns: 650 };
-const HELD = { palm: "toggle", peace: "surprise", horns: "encore" };
+// Shapes that do something once, after being held still for this many ms.
+const HOLD = { thumbUp: 450, thumbDown: 450, peace: 900, horns: 600, shaka: 600 };
+const HELD = { thumbUp: "play", thumbDown: "stop", peace: "surprise", horns: "encore", shaka: "bar" };
+const REPEAT = 650;                         // ms between skips while pointing sideways
 
 export class GestureReader {
-  // `on` holds the functions to call: next, previous, toggle, surprise, encore,
-  // scratch(speed or null when let go), volume(change since last time), muffle(true or false).
+  // `on` holds the functions to call: next, previous, nextAlbum, previousAlbum, play, stop,
+  // surprise, encore, bar, skip(-1 or 1), scratch(speed or null when let go),
+  // volume(change since last time), muffle(true or false).
   constructor(on) {
     this.on = on;
     this.reset();
@@ -55,7 +68,7 @@ export class GestureReader {
   }
 
   #maybe; #since = 0; #trail = []; #seen = 0; #stillSince = 0; #spent = false;
-  #quietUntil = 0; #armed = true; #active = null; #last = null; #speed = 0;
+  #quietUntil = 0; #armed = true; #active = null; #last = null; #speed = 0; #skipped = 0;
 
   // Call for every frame. `points` is null when no hand is in view.
   update(points, now) {
@@ -78,14 +91,14 @@ export class GestureReader {
       this.#stillSince = now;
     }
 
-    this.#trail.push({ x, y, now, open: raw === "palm" || raw === "flat" });
+    this.#trail.push({ x, y, now, hand: raw === "palm" || raw === "flat" ? "song" : raw === "peace" ? "album" : null });
     this.#trail = this.#trail.filter(t => now - t.now < 420);
     this.#swipe(now, x, y, size);
     this.#hold(now, x, y, size);
-    this.#continuous(points, size, sinceLast);
+    this.#continuous(points, size, sinceLast, now);
   }
 
-  // An open hand moving fast sideways.
+  // An open hand moving fast sideways changes the song, two fingers change the album.
   #swipe(now, x, y, size) {
     const trail = this.#trail, recent = trail.filter(t => now - t.now < 200);
     // After a swipe the hand comes back. Wait for it to rest, or that counts as one too.
@@ -94,14 +107,15 @@ export class GestureReader {
       if (now > this.#quietUntil && still) { this.#armed = true; this.#trail = trail.slice(-1); }
       return;
     }
-    if (trail.filter(t => t.open).length < trail.length * 0.6) return;
+    const kind = ["song", "album"].find(k => trail.filter(t => t.hand === k).length >= trail.length * 0.6);
+    if (!kind) return;
     for (const from of trail) {
       const dx = x - from.x, dy = y - from.y;
       if (Math.abs(dx) < 1.5 * size || Math.abs(dy) > 0.55 * Math.abs(dx)) continue;
       this.#armed = false;
       this.#quietUntil = now + 850;
-      this.#spent = true;                   // the hand that swiped shouldn't also press stop
-      this.on[dx > 0 ? "next" : "previous"]();
+      this.#spent = true;                   // the hand that swiped shouldn't also hold something
+      this.on[(dx > 0 ? "next" : "previous") + (kind === "album" ? "Album" : "")]();
       return;
     }
   }
@@ -120,8 +134,12 @@ export class GestureReader {
   }
 
   // Shapes that do something for as long as you make them.
-  #continuous(points, size, ms) {
+  #continuous(points, size, ms, now) {
     const { pose } = this;
+    if ((pose === "left" || pose === "right") && now - this.#stillSince > 120 && now - this.#skipped > REPEAT) {
+      this.#skipped = now;
+      this.on.skip(pose === "right" ? 1 : -1);
+    }
     if (pose !== "pinch" && pose !== "point" && pose !== "fist") return;
     const spot = pose === "pinch" ? [(points[4][0] + points[8][0]) / 2, (points[4][1] + points[8][1]) / 2] : palmCentre(points);
     if (this.#active !== pose) {

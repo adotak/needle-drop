@@ -255,5 +255,4 @@ export class Spotify extends EventTarget {
   muffle(on) { this.#quiet = on; this.setVolume(this.#volume); }
   setRate() {}
   needle() {}               // Spotify doesn't allow other sounds over its music, so no crackle
-  levels() { return null; }
 }

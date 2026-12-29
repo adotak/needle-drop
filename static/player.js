@@ -21,18 +21,12 @@ export class Player extends EventTarget {
     this.audio = new AudioContext();
     await this.audio.audioWorklet.addModule("/static/scratch-worklet.js");
     this.node = new AudioWorkletNode(this.audio, "scratch", { outputChannelCount: [2] });
-    // Everything goes through one volume control, then past an analyser that the title watches.
     this.out = this.audio.createGain();
     this.out.gain.value = this.#volume;
-    this.ear = this.audio.createAnalyser();
-    this.ear.fftSize = 2048;
-    this.ear.smoothingTimeConstant = 0.6;
-    this.bins = new Uint8Array(this.ear.frequencyBinCount);
     this.wall = this.audio.createBiquadFilter();    // muffles the song, like a wall would
     this.wall.type = "lowpass";
     this.wall.frequency.value = 20000;
     this.node.connect(this.wall);
-    this.wall.connect(this.ear);
     this.wall.connect(this.out);
     this.out.connect(this.audio.destination);
     this.node.port.onmessage = ({ data }) => {
@@ -77,20 +71,6 @@ export class Player extends EventTarget {
     this.wall.frequency.cancelScheduledValues(now);
     this.wall.frequency.setTargetAtTime(on ? 240 : 20000, now, on ? 0.12 : 0.05);
     this.wall.Q.setTargetAtTime(on ? 4 : 0.7, now, 0.1);
-  }
-
-  // How loud each of `count` bands is right now, low notes first, 0..1.
-  levels(count) {
-    if (!this.ear || !this.playing) return null;
-    this.ear.getByteFrequencyData(this.bins);
-    const hertz = this.audio.sampleRate / this.ear.fftSize;
-    return Array.from({ length: count }, (_, i) => {
-      // Each letter covers an equal musical step between 60 Hz and 9 kHz.
-      const from = 60 * 150 ** (i / count) / hertz, to = 60 * 150 ** ((i + 1) / count) / hertz;
-      let peak = 0;
-      for (let b = Math.floor(from); b <= Math.max(from, to); b++) peak = Math.max(peak, this.bins[b]);
-      return peak / 255;
-    });
   }
 
   #hiss(volume, time) {

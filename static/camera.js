@@ -14,9 +14,11 @@ export class Camera {
   #picture = null;          // the <video> or <img> being looked at
   #goal = null;             // the cover's corners, 0..1 of the picture
   #corners = null;          // the same on screen, gliding toward the goal
-  #hand = null; #trail = [];
+  #hand = null;
   mirrored = false;         // you face a laptop's camera, so it's shown as a mirror
-  #dots = []; #lockedAt = 0; #shot = document.createElement("canvas");
+  #dots = []; #lockedAt = 0; #turn = 0;
+  #focus = null;            // where you clicked, 0..1 of the picture
+  #glove = document.createElement("canvas"); #shot = document.createElement("canvas");
 
   // onAlbum(id) is called when a cover is found. playing() says which album is on.
   // onChange() is called when the camera opens or closes.
@@ -25,6 +27,11 @@ export class Camera {
     this.onChange = onChange;
     this.playing = playing;
     $("close").onclick = () => this.close();
+    $("focus").onclick = () => this.#lookAt(null);
+    video.onclick = e => {
+      const box = stage.getBoundingClientRect();
+      this.#lookAt(this.#onPicture([e.clientX - box.left, e.clientY - box.top]));
+    };
   }
 
   get isLive() { return this.#picture === video; }
@@ -63,7 +70,7 @@ export class Camera {
       const [found] = await Promise.all([this.#look(), wait(calm ? 0 : 600)]);
       if (this.#picture !== photo) return;
       this.#pop(found);
-      if (!found.id) return hint("That album isn't in the crate. Add the artist below, then try the photo again.");
+      if (!found.id) return hint("That album isn't in the crate. Search for the artist at the top to add it, then try again.");
       hint("");
       this.#aim(found.quad);
       this.onAlbum(found.id);
@@ -77,15 +84,49 @@ export class Camera {
     hint("");
   }
 
+  // Which part of the picture to send. A small part goes at a higher resolution, so a cover
+  // that's far away still has enough detail.
+  #part() {
+    const box = (x, y, size) => {
+      const half = size / 2, middle = v => Math.max(half, Math.min(1 - half, v));
+      return { x: middle(x) - half, y: middle(y) - half, size };
+    };
+    const quad = this.#goal, turn = this.#turn++;
+    if (this.#picture === photo) return box(0.5, 0.5, 1);
+    if (quad) {     // following a cover: only look around it
+      const xs = quad.map(q => q[0]), ys = quad.map(q => q[1]);
+      const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * 1.5;
+      return box((Math.max(...xs) + Math.min(...xs)) / 2, (Math.max(...ys) + Math.min(...ys)) / 2, Math.max(0.35, Math.min(1, size)));
+    }
+    if (this.#focus && turn % 4 < 3) return box(...this.#focus, turn % 2 ? 0.34 : 0.5);
+    return box(0.5, 0.5, [1, 0.62, 0.42][turn % 3]);
+  }
+
   async #look(known) {
-    const [w, h] = this.#size(), scale = Math.min(1, 640 / Math.max(w, h)), shot = this.#shot;
-    shot.width = Math.round(w * scale);
-    shot.height = Math.round(h * scale);
-    shot.getContext("2d").drawImage(this.#picture, 0, 0, shot.width, shot.height);
+    const [w, h] = this.#size(), shot = this.#shot, part = this.#part();
+    const scale = Math.min(1, 640 / Math.max(w * part.size, h * part.size));
+    shot.width = Math.round(w * part.size * scale);
+    shot.height = Math.round(h * part.size * scale);
+    shot.getContext("2d").drawImage(this.#picture, w * part.x, h * part.y, w * part.size, h * part.size, 0, 0, shot.width, shot.height);
     const body = await new Promise(done => shot.toBlob(done, "image/jpeg", 0.8));
     const answer = await fetch("/api/look" + (known ? `?hint=${known}` : ""), { method: "POST", body });
     if (!answer.ok) throw new Error(`Look answered ${answer.status}`);
-    return answer.json();
+    const found = await answer.json(), whole = ([x, y]) => [part.x + x * part.size, part.y + y * part.size];
+    return { ...found, spots: found.spots.map(whole), quad: found.quad?.map(whole) };
+  }
+
+  // A click on the picture: look there first, and let the camera focus there if it can.
+  #lookAt(point) {
+    if (point && !this.isLive) return;
+    this.#focus = point;
+    this.#turn = 0;
+    $("focus").hidden = !point;
+    const track = video.srcObject?.getVideoTracks()[0], can = track?.getCapabilities?.() ?? {};
+    const modes = can.focusMode ?? [], want = point ? ["single-shot", "continuous"] : ["continuous"];
+    const mode = want.find(m => modes.includes(m)), set = {};
+    if (mode) set.focusMode = mode;
+    if (point && can.pointsOfInterest) set.pointsOfInterest = [{ x: point[0], y: point[1] }];
+    if (Object.keys(set).length) track.applyConstraints({ advanced: [set] }).catch(() => {});
   }
 
   async #watch() {
@@ -108,7 +149,7 @@ export class Camera {
         lost = 0;
         since = performance.now();
         // One lucky frame isn't enough unless it's a very strong match.
-        const sure = found.id === candidate || found.inliers >= 40;
+        const sure = found.id === candidate || found.inliers >= 20;
         candidate = found.id;
         if (sure) {
           this.#aim(found.quad);
@@ -120,10 +161,10 @@ export class Camera {
       }
       if (this.playing()) hint("");
       else if (!found.id && performance.now() - since > 6000)
-        hint("No match yet. Fill more of the picture, tilt away glare, or add the artist below.");
+        hint("No match yet. Hold it closer, tilt away glare, or click on it here.");
       else hint("Hold an album cover up to the camera.");
       // Look less often while music plays, to leave the computer time to follow your hands.
-      await wait(found.id ? 15 : this.playing() ? 250 : 90);
+      await wait(found.id ? 15 : this.playing() ? 160 : 20);
     }
   }
 
@@ -135,10 +176,10 @@ export class Camera {
     $("tools").hidden = !what;
     $("gestures").hidden = what !== video;
     video.classList.toggle("mirrored", this.mirrored);
-    $("close").textContent = what === photo ? "Close photo" : "Close camera";
+    $("close").ariaLabel = $("close").title = what === photo ? "Close the photo" : "Close the camera";
+    this.#lookAt(null);
     this.#corners = null;
     this.#dots = [];
-    this.#trail = [];
     this.#hand = null;
     this.#aim(null);
     sleeve.classList.remove("pull");
@@ -166,105 +207,133 @@ export class Camera {
     return [(x - 0.5) * w * scale + W / 2, (y - 0.5) * h * scale + H / 2];
   }
 
-  // The spots the recogniser noticed. On a match, these are the ones that gave it away.
-  #pop({ id, spots }) {
-    const now = performance.now();
-    if (calm || (id && this.#goal && now - this.#lockedAt > 1800)) return;   // seen enough
-    if (!id && this.playing()) return;      // not searching, just waiting for the next one
-    for (const spot of spots) if (Math.random() < (id ? 0.3 : 0.45)) this.#dots.push({ spot, hit: !!id, born: now + Math.random() * 120 });
-    if (this.#dots.length > 240) this.#dots.splice(0, this.#dots.length - 240);
+  #onPicture([x, y]) {
+    const [w, h] = this.#size(), W = stage.clientWidth, H = stage.clientHeight, scale = Math.max(W / w, H / h);
+    const px = (x - W / 2) / (w * scale) + 0.5;
+    return [this.mirrored ? 1 - px : px, (y - H / 2) / (h * scale) + 0.5];
   }
 
-  // `hand` has the points to draw (0..1, as shown on screen), the pose and its progress.
+  // The spots that gave a cover away, shown for a moment when it's found.
+  #pop({ id, spots }) {
+    const now = performance.now();
+    if (calm || !id || !this.#goal || now - this.#lockedAt > 500) return;
+    for (const spot of spots) if (Math.random() < 0.3) this.#dots.push({ spot, born: now + Math.random() * 200 });
+  }
+
+  // `hand` has the points to draw (0..1, as shown on screen), the pose, its progress, the
+  // album's art (an <img>, or null) and how far the record has turned, in degrees.
   draw(now, hand) {
     if (!this.#picture) return;
     const W = stage.clientWidth, H = stage.clientHeight;
-    sleeve.classList.toggle("waiting", !this.#goal && !!this.playing());
-    // With no cover in view, the frame waits in the middle.
-    const s = Math.min(W, H) * 0.31, x = W / 2, y = H / 2;
-    const next = this.#goal?.map(q => this.#onStage(q)) ?? [[x - s, y - s], [x + s, y - s], [x + s, y + s], [x - s, y + s]];
-    // Glide between answers from the server, so the frame doesn't twitch.
-    const ease = calm ? 1 : this.#goal ? 0.35 : 0.12;
-    this.#corners = this.#corners?.map((c, i) => c.map((v, k) => v + (next[i][k] - v) * ease)) ?? next;
-    sleeve.style.transform = bend(400, this.#corners);
-    this.#drawDots(now, W, H);
-    this.#drawHand(now, hand);
-  }
-
-  #drawHand(now, hand) {
-    this.#trail = this.#trail.filter(t => now - t.now < 260);
-    if (!hand?.points || this.hasCover) { this.#hand = null; return; }
-    // The points are already mirrored, so undo what #onStage does about that.
-    const goal = hand.points.map(([x, y]) => this.#onStage([this.mirrored ? 1 - x : x, y]));
-    this.#hand = this.#hand?.map((p, i) => p.map((v, k) => v + (goal[i][k] - v) * (calm ? 1 : 0.55))) ?? goal;
-    const p = this.#hand, size = palmSize(p), [x, y] = palmCentre(p), ctx = $("spots").getContext("2d");
-    const color = getComputedStyle(document.documentElement);
-    const ground = color.getPropertyValue("--ground"), ink = color.getPropertyValue("--ink"), accent = color.getPropertyValue("--accent");
-    const line = (points, width, style) => {
-      ctx.lineWidth = width;
-      ctx.strokeStyle = style;
-      ctx.beginPath();
-      points.forEach((q, i) => i ? ctx.lineTo(...q) : ctx.moveTo(...q));
-      ctx.stroke();
-    };
-    ctx.globalAlpha = 1;
-    ctx.lineCap = ctx.lineJoin = "round";
-
-    if (hand.pose === "palm" || hand.pose === "flat") this.#trail.push({ x, y, now });
-    if (this.#trail.length > 2) {
-      ctx.globalAlpha = 0.45;
-      line(this.#trail.map(t => [t.x, t.y]), size * 0.5, accent);
-      ctx.globalAlpha = 1;
+    if (this.#goal) {
+      const next = this.#goal.map(q => this.#onStage(q));
+      // Glide between answers from the server, so the frame doesn't twitch.
+      this.#corners = this.#corners?.map((c, i) => c.map((v, k) => v + (next[i][k] - v) * (calm ? 1 : 0.4))) ?? next;
+      sleeve.style.transform = bend(400, this.#corners);
+    } else this.#corners = null;
+    if (this.#focus) {
+      const [x, y] = this.#onStage(this.#focus);
+      $("focus").style.left = `${x}px`;
+      $("focus").style.top = `${y}px`;
     }
-    const bones = [[0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [5, 9, 10, 11, 12], [9, 13, 14, 15, 16], [0, 17, 18, 19, 20], [13, 17]];
-    const thick = Math.max(3, size * 0.09);
-    for (const [width, style] of [[thick * 2, ink], [thick, ground]]) for (const bone of bones) line(bone.map(i => p[i]), width, style);
-    if (hand.pose === "pinch") {
-      ctx.fillStyle = accent;
-      ctx.beginPath();
-      ctx.arc((p[4][0] + p[8][0]) / 2, (p[4][1] + p[8][1]) / 2, thick * 2.2, 0, 7);
-      ctx.fill();
-    }
-    if (hand.progress > 0.05) {     // a held gesture: the ring fills, then it happens
-      ctx.lineWidth = thick * 1.8;
-      ctx.strokeStyle = accent;
-      ctx.beginPath();
-      ctx.arc(x, y, size * 1.15, -Math.PI / 2, -Math.PI / 2 + hand.progress * 2 * Math.PI);
-      ctx.stroke();
-    }
-  }
 
-  #drawDots(now, W, H) {
-    const canvas = $("spots"), ratio = Math.min(2, devicePixelRatio), ctx = canvas.getContext("2d");
+    const canvas = $("ink"), ratio = Math.min(2, devicePixelRatio), ctx = canvas.getContext("2d");
     if (canvas.width !== Math.round(W * ratio) || canvas.height !== Math.round(H * ratio)) {
       canvas.width = Math.round(W * ratio);
       canvas.height = Math.round(H * ratio);
     }
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    const color = getComputedStyle(document.documentElement);
-    const ground = color.getPropertyValue("--ground"), accent = color.getPropertyValue("--accent");
-    this.#dots = this.#dots.filter(d => now - d.born < 520);
-    for (const { spot, hit, born } of this.#dots) {
-      const t = (now - born) / 520;
-      if (t < 0) continue;
-      const [x, y] = this.#onStage(spot);
-      ctx.globalAlpha = 1 - t * t;
-      ctx.fillStyle = ctx.strokeStyle = hit ? accent : ground;
+    const color = name => getComputedStyle(document.documentElement).getPropertyValue(name);
+    this.#dots = this.#dots.filter(d => now - d.born < 600);
+    ctx.fillStyle = color("--accent");
+    for (const { spot, born } of this.#dots) {
+      const t = Math.max(0, (now - born) / 600), [x, y] = this.#onStage(spot);
+      ctx.globalAlpha = 1 - t;
       ctx.beginPath();
-      ctx.arc(x, y, hit ? 4 : 2.5, 0, 7);
+      ctx.arc(x, y, 1.5 + 4 * t, 0, 7);
       ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(x, y, 3 + t * (hit ? 15 : 8), 0, 7);
-      ctx.stroke();
     }
+    ctx.globalAlpha = 1;
+    this.#drawHand(ctx, hand, color, ratio);
+  }
+
+  // Your hand wears the album cover, like a glove cut out of the sleeve.
+  #drawHand(ctx, hand, color, ratio) {
+    if (!hand?.points || this.hasCover) { this.#hand = null; return; }
+    // The points are already mirrored, so undo what #onStage does about that.
+    const goal = hand.points.map(([x, y]) => this.#onStage([this.mirrored ? 1 - x : x, y]));
+    this.#hand = this.#hand?.map((p, i) => p.map((v, k) => v + (goal[i][k] - v) * (calm ? 1 : 0.55))) ?? goal;
+    const p = this.#hand, size = palmSize(p), [x, y] = palmCentre(p), accent = color("--accent"), ground = color("--ground");
+
+    // The shape is drawn on its own canvas first, then filled with the cover.
+    const box = Math.ceil(size * 4.6), glove = this.#glove, g = glove.getContext("2d");
+    glove.width = glove.height = Math.min(1400, box * ratio);
+    const zoom = glove.width / box;
+    g.setTransform(zoom, 0, 0, zoom, (box / 2 - x) * zoom, (box / 2 - y) * zoom);
+    g.lineCap = g.lineJoin = "round";
+    const shape = extra => {
+      g.lineWidth = size * 0.3 + extra;
+      g.beginPath();
+      for (const bone of [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]])
+        bone.forEach((i, n) => n ? g.lineTo(...p[i]) : g.moveTo(...p[i]));
+      g.stroke();
+      g.beginPath();
+      [0, 1, 5, 9, 13, 17].forEach((i, n) => n ? g.lineTo(...p[i]) : g.moveTo(...p[i]));
+      g.closePath();
+      g.fill();
+      g.stroke();
+    };
+    g.strokeStyle = g.fillStyle = "#000";
+    shape(0);
+    g.globalCompositeOperation = "source-in";
+    if (hand.art?.naturalWidth) {
+      const wide = size * 3.4;
+      g.drawImage(hand.art, x - wide / 2, y - wide * 0.62, wide, wide);
+    } else { g.fillStyle = accent; g.fillRect(x - box, y - box, box * 2, box * 2); }
+    g.globalCompositeOperation = "destination-over";
+    g.strokeStyle = g.fillStyle = ground;       // a thin edge, so it stands out from any room
+    shape(Math.max(5, size * 0.09));
+    ctx.drawImage(glove, x - box / 2, y - box / 2, box, box);
+
+    if (hand.pose === "pinch") this.#drawRecord(ctx, (p[4][0] + p[8][0]) / 2, (p[4][1] + p[8][1]) / 2, size * 0.62, hand, accent);
+    if (hand.progress > 0.05) {     // a held gesture: the ring fills, then it happens
+      ctx.lineCap = "round";
+      ctx.lineWidth = Math.max(5, size * 0.09);
+      for (const [style, part] of [[ground, 1], [accent, hand.progress]]) {
+        ctx.strokeStyle = style;
+        ctx.beginPath();
+        ctx.arc(x, y - size * 0.25, size * 1.5, -Math.PI / 2, -Math.PI / 2 + part * 2 * Math.PI);
+        ctx.stroke();
+      }
+    }
+  }
+
+  // While you scratch, a small record turns between your fingers.
+  #drawRecord(ctx, x, y, radius, { art, turned }, accent) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(turned * Math.PI / 180);
+    ctx.fillStyle = "#1a171e";
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, 7);
+    ctx.fill();
+    ctx.strokeStyle = "#3a3542";
+    ctx.lineWidth = 1;
+    for (const r of [0.6, 0.72, 0.84]) { ctx.beginPath(); ctx.arc(0, 0, radius * r, 0, 7); ctx.stroke(); }
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.46, 0, 7);
+    ctx.fillStyle = accent;
+    ctx.fill();
+    ctx.clip();
+    if (art?.naturalWidth) ctx.drawImage(art, -radius * 0.46, -radius * 0.46, radius * 0.92, radius * 0.92);
+    ctx.restore();
   }
 
   // Slides a record out of the cover in view. Returns where it ended up on screen.
   async pullRecord(art) {
     if (calm || !this.#goal) return null;
-    this.draw(performance.now());
+    this.draw(performance.now(), null);
     const middle = this.#corners.reduce((sum, c) => sum + c[0], 0) / 4;
     // The side with more room. In a mirror, the cover's left is on the right.
     slot.className = (middle > stage.clientWidth / 2) !== this.mirrored ? "left" : "";
@@ -272,7 +341,7 @@ export class Camera {
     sleeve.classList.remove("pull");
     sleeve.offsetWidth;             // let the browser see the start before the end
     sleeve.classList.add("pull");
-    await wait(850);
+    await wait(560);
     const box = slot.firstElementChild.getBoundingClientRect();
     sleeve.classList.remove("pull");
     return box;

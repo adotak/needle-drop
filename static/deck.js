@@ -31,15 +31,12 @@ const LAST = turnForPart(1);
 
 export class Deck {
   loaded = false;                   // is there a song under the needle?
-  #turn = REST; #arm = "rest"; #held = REST; #hand = null; #row = null; #volume = null;
+  #turn = REST; #arm = "rest"; #held = REST; #hand = null; #volume = null;
 
   // `press` is called when the person starts or stops the record themselves.
   constructor(player, press) {
     this.player = player;
     this.press = press;
-    // Dots round the platter, like the strobe marks on a real one.
-    $("strobe").innerHTML = Array.from({ length: 72 }, (_, i) =>
-      `<circle cx="98" r=".95" transform="rotate(${i * 5})"/>`).join("");
     this.#scratching();
     this.#armDragging();
     $("power").onclick = () => press(!this.player.playing);
@@ -59,20 +56,19 @@ export class Deck {
     this.player = player;
     $("volume").oninput();
     const fixed = player.canScratch === false;
-    $("speed").disabled = fixed;
-    if (fixed) { $("speed").value = 100; $("rpm").textContent = "33 rpm"; }
-    $("speed").title = fixed ? "Spotify plays at normal speed only" : "";
+    $("speedBox").hidden = fixed;                 // Spotify only plays at normal speed
+    if (!fixed) $("speed").oninput();
   }
 
   get needleDown() { return this.#arm === "play"; }
 
   lift() { this.#arm = "rest"; }
-  async drop() { this.#arm = "play"; await wait(calm ? 0 : 640); }
+  async drop() { this.#arm = "play"; await wait(calm ? 0 : 420); }
 
   showPower(on) {
     $("power").disabled = !this.loaded;
-    $("power").textContent = on ? "Stop" : "Start";
-    $("power").classList.toggle("on", on);
+    $("power").querySelector("use").setAttribute("href", on ? "#i-pause" : "#i-play");
+    $("power").ariaLabel = $("power").title = on ? "Stop" : "Play";
   }
 
   draw() {
@@ -80,13 +76,9 @@ export class Deck {
     // The disc's angle IS the song's position. That's why scratching lines up.
     const spin = `rotate(${player.at * TURN}deg)`;
     $("record").style.transform = spin;
-    $("strobe").style.transform = spin;
     const want = { rest: REST, play: turnForPart(part), held: this.#held }[this.#arm];
-    this.#turn += (want - this.#turn) * (calm || this.#arm === "held" ? 1 : 0.13);
+    this.#turn += (want - this.#turn) * (calm || this.#arm === "held" ? 1 : 0.18);
     $("armTurn").style.transform = `rotate(${this.#turn.toFixed(3)}deg)`;
-    this.#row ??= document.querySelector("#songs [aria-current]");
-    if (this.#row?.isConnected) this.#row.style.setProperty("--done", part.toFixed(4));
-    else this.#row = null;
   }
 
   // Presses the song into the record: one spiral, thick where it's loud. The disc turns
@@ -113,7 +105,7 @@ export class Deck {
       if (before) {
         const v = loud ? loud[Math.min(loud.length - 1, Math.floor(part * loud.length))] : 0.12;
         ctx.lineWidth = 1.2 + v ** 1.3 * widest;
-        const shade = Math.round(44 + v * 62);
+        const shade = Math.round(38 + v * 40);
         ctx.strokeStyle = `rgb(${shade} ${shade - 5} ${shade + 9})`;
         ctx.beginPath();
         ctx.moveTo(...before);
@@ -146,7 +138,7 @@ export class Deck {
         { transform: `translate(${dx}px, ${dy}px) scale(${start.scale}) rotate(-240deg)` },
         { transform: `translate(${dx * 0.4}px, ${dy * 0.4 - 80}px) scale(${(start.scale + 1.25) / 2}) rotate(-90deg)`, offset: 0.55 },
         { transform: "none" },
-      ], { duration: 720, easing: "cubic-bezier(.4, 0, .3, 1)" }).finished;
+      ], { duration: 480, easing: "cubic-bezier(.4, 0, .3, 1)" }).finished;
       requestAnimationFrame(() => flyer.remove());
     }
     this.pressGroove(null, 30);
@@ -201,22 +193,31 @@ export class Deck {
       return Math.atan2(e.clientY - box.top - box.height / 2, e.clientX - box.left - box.width / 2) / rad;
     };
     platter.onpointerdown = e => {
-      if (!this.grab()) return;
+      if (!this.grab()) {
+        if (this.loaded && !this.needleDown) this.press(true);
+        return;
+      }
       platter.setPointerCapture(e.pointerId);
-      Object.assign(this.#hand, { angle: angleOf(e), time: e.timeStamp });
+      Object.assign(this.#hand, { angle: angleOf(e), time: e.timeStamp, down: e.timeStamp, moved: 0 });
     };
     platter.onpointermove = e => {
       const hand = this.#hand;
       if (!hand?.time) return;
       const angle = angleOf(e), moved = ((angle - hand.angle + 540) % 360) - 180, ms = e.timeStamp - hand.time;
       if (ms < 8) return;
+      hand.moved += Math.abs(moved);
       this.player.spin(Math.max(-8, Math.min(8, moved / TURN / (ms / 1000))), true);
       hand.angle = angle;
       hand.time = e.timeStamp;
       clearTimeout(hand.still);
       hand.still = setTimeout(() => this.#hand && this.player.spin(0, true), 60);
     };
-    platter.onpointerup = platter.onpointercancel = () => this.letGo();
+    platter.onpointerup = platter.onpointercancel = e => {
+      const hand = this.#hand;
+      // A quick press without turning is a click: stop or start.
+      if (hand?.down && hand.moved < 4 && e.timeStamp - hand.down < 300) hand.wasPlaying = !hand.wasPlaying;
+      this.letGo();
+    };
     platter.onkeydown = e => {
       if (!this.loaded) return;
       if (e.key === "ArrowRight") this.player.seek(this.player.at + 3);
