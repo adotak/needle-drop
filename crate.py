@@ -10,6 +10,7 @@ import json
 import os
 import queue
 import re
+import tempfile
 import threading
 import time
 import urllib.error
@@ -35,8 +36,20 @@ def fetch(url, timeout=20):
 
 
 class Crate:
-    def __init__(self, folder, country="us", starters=()):
+    """
+    On your own computer the crate fills up in the background and is saved to disk.
+
+    With hosted=True it's for a web host like Vercel, where the disk is read-only, nothing
+    runs between requests, and each request may reach a different server. The covers are
+    then loaded while the site is being built (see build.py), and an album that one server
+    hasn't seen yet is looked up when somebody asks for it (see ensure).
+    """
+
+    def __init__(self, folder, country="us", starters=(), hosted=False):
         self.folder = Path(folder)
+        self.hosted = hosted
+        # Where new covers go. Only the temporary folder can be written to on a host.
+        self.writable = Path(tempfile.gettempdir()) / "needle-drop" if hosted else self.folder
         self.country = country
         self.recognizer = Recognizer()
         self.albums = {}            # id -> album dict, in the order they arrived
@@ -47,35 +60,79 @@ class Crate:
         self._busy = 0
         self._looks = []            # (artist, tiny fingerprint) to spot repeated covers
         self._lock = threading.RLock()
+        self._looking = threading.Lock()    # the next two are only used on a host
+        self._missing = {}                  # album id -> when we last looked it up
+        self._next_tick = 0
         self._jobs = queue.PriorityQueue()
         self._order = itertools.count()
         for name in ("covers", "spots"):
-            (self.folder / name).mkdir(parents=True, exist_ok=True)
+            (self.writable / name).mkdir(parents=True, exist_ok=True)
         self._load()
 
         self._add_job(1, "chart", "chart:" + country)
         for artist in starters:
             self._add_job(2, "artist", artist)
-        threading.Thread(target=self._work, daemon=True).start()
+        if not hosted:
+            threading.Thread(target=self._work, daemon=True).start()
 
     # ---- what the server asks for ----
 
     def snapshot(self, since=-1):
         with self._lock:
-            state = {"version": self.version, "busy": self._busy > 0,
+            state = {"version": self.version, "busy": self._busy > 0, "hosted": self.hosted,
                      "error": self.error, "lastDig": self.last_dig}
             if since != self.version:
-                state["albums"] = [
-                    {k: a[k] for k in ("id", "title", "artist", "year", "colors")}
-                    for a in self.albums.values()]
+                state["albums"] = self.list(self.albums)
             return state
+
+    def list(self, ids):
+        """What the page needs to know about these albums."""
+        return [{k: self.albums[i][k] for k in ("id", "title", "artist", "year", "colors")}
+                for i in ids]
 
     def dig(self, term):
         """The person asked for an artist or album. It goes to the front of the queue."""
         self._add_job(0, "dig", term)
 
+    def dig_now(self, term):
+        """The same, but wait for it. Returns the ids it found, and how many are new."""
+        found = self._find("dig", term)
+        added = self._add_albums(found)
+        return [a["id"] for a in found if a["id"] in self.albums], added
+
+    def ensure(self, ids):
+        """
+        On a host, another server may have added these albums. Look up the ones this server
+        doesn't have, all in one go. Raises an error if Apple can't be reached.
+        """
+        with self._looking:
+            now = time.time()
+            ids = [i for i in ids if re.fullmatch(r"\d{1,15}", i) and i not in self.albums
+                   and now - self._missing.get(i, 0) > 60]
+            if not ids:
+                return
+            if len(self._missing) > 5000:
+                self._missing = {}
+            self._missing.update(dict.fromkeys(ids, now))   # don't ask again for a minute
+            results = json.loads(fetch(f"{API}/lookup?" + urllib.parse.urlencode(
+                {"id": ",".join(ids), "entity": "album", "country": self.country})))["results"]
+            with ThreadPoolExecutor(8) as pool:
+                list(pool.map(lambda a: self._add_album(a, again=True),
+                              [a for a in self._parse(results) if a["id"] in ids]))
+
+    def tick(self):
+        """On a host: if the build couldn't load everything, load a little more."""
+        if self._busy and time.time() > self._next_tick and self._looking.acquire(blocking=False):
+            try:
+                self._next_tick = time.time() + PAUSE
+                if self.step(wait=False):
+                    self._next_tick = time.time() + 60
+            finally:
+                self._looking.release()
+
     def cover_path(self, album_id):
-        return self.folder / "covers" / f"{album_id}.jpg"
+        name = Path("covers") / f"{album_id}.jpg"
+        return self.writable / name if (self.writable / name).exists() else self.folder / name
 
     def songs(self, album_id):
         """The album's songs that have a preview. Asked for once, then remembered."""
@@ -103,32 +160,39 @@ class Crate:
 
     def _work(self):
         while True:
-            _, _, kind, term = self._jobs.get()
-            retry = False
-            try:
-                added = self._add_albums(self._find(kind, term))
-                self.error = None
-                if kind == "dig":
-                    self.last_dig = {"term": term, "added": added}
-                else:
-                    self.done.add(term)
-            except urllib.error.HTTPError as e:
-                retry = e.code in (403, 429) and kind != "chart"
-                self.error = ("Apple's catalogue is limiting requests. Trying again in a minute."
-                              if retry else f"Apple's catalogue answered with error {e.code}.")
-            except Exception as e:
-                print(f"[crate] {kind} {term!r} failed: {e!r}")
-                self.error = "Can't reach Apple's catalogue. Check your internet connection."
-            if self.error and kind == "dig" and not retry:
-                self.last_dig = {"term": term, "added": 0}
-            with self._lock:
-                if retry:
-                    self._jobs.put((0 if kind == "dig" else 2, next(self._order), kind, term))
-                else:
-                    self._busy -= 1
-                self.version += 1
-            self._save()
-            time.sleep(60 if retry else PAUSE)
+            time.sleep(60 if self.step() else PAUSE)
+
+    def step(self, wait=True):
+        """Do the next job in the queue. Returns True if Apple asked us to slow down."""
+        try:
+            _, _, kind, term = self._jobs.get(block=wait)
+        except queue.Empty:
+            return False
+        retry = False
+        try:
+            added = self._add_albums(self._find(kind, term))
+            self.error = None
+            if kind == "dig":
+                self.last_dig = {"term": term, "added": added}
+            else:
+                self.done.add(term)
+        except urllib.error.HTTPError as e:
+            retry = e.code in (403, 429) and kind != "chart"
+            self.error = ("Apple's catalogue is limiting requests. Trying again in a minute."
+                          if retry else f"Apple's catalogue answered with error {e.code}.")
+        except Exception as e:
+            print(f"[crate] {kind} {term!r} failed: {e!r}")
+            self.error = "Can't reach Apple's catalogue. Check your internet connection."
+        if self.error and kind == "dig" and not retry:
+            self.last_dig = {"term": term, "added": 0}
+        with self._lock:
+            if retry:
+                self._jobs.put((0 if kind == "dig" else 2, next(self._order), kind, term))
+            else:
+                self._busy -= 1
+            self.version += 1
+        self._save()
+        return retry
 
     def _find(self, kind, term):
         if kind == "chart":
@@ -141,13 +205,18 @@ class Crate:
                   "limit": 40 if kind == "dig" else 25}
         if kind == "artist":
             params["attribute"] = "artistTerm"
-        found = json.loads(fetch(f"{API}/search?" + urllib.parse.urlencode(params)))["results"]
+        found = self._parse(json.loads(fetch(f"{API}/search?" + urllib.parse.urlencode(params)))["results"])
         if kind == "artist":        # skip tribute and karaoke acts
-            found = [r for r in found if _plain(r["artistName"]).startswith(_plain(term))]
+            found = [a for a in found if _plain(a["artist"]).startswith(_plain(term))]
+        return found
+
+    @staticmethod
+    def _parse(results):
+        need = ("collectionId", "collectionName", "artistName", "artworkUrl100")
         return [{"id": str(r["collectionId"]), "title": r["collectionName"],
-                 "artist": r["artistName"], "year": r.get("releaseDate", "")[:4],
+                 "artist": r["artistName"], "year": (r.get("releaseDate") or "")[:4],
                  "art": r["artworkUrl100"], "link": r.get("collectionViewUrl")}
-                for r in found if r.get("artworkUrl100")]
+                for r in results if all(r.get(k) for k in need)]
 
     def _add_albums(self, found):
         fresh = {a["id"]: a for a in found
@@ -156,7 +225,7 @@ class Crate:
         with ThreadPoolExecutor(8) as pool:
             return sum(pool.map(self._add_album, fresh.values()))
 
-    def _add_album(self, album):
+    def _add_album(self, album, again=False):
         try:
             # Apple serves any size: swap the small one in the address for a big one.
             url = re.sub(r"/\d+x\d+bb", "/600x600bb", album.pop("art"))
@@ -173,12 +242,13 @@ class Crate:
         with self._lock:
             # Deluxe editions often reuse the cover. Two identical covers can't be told apart.
             for artist, other in self._looks:
-                if artist == album["artist"] and np.count_nonzero(look != other) <= 5:
+                if not again and artist == album["artist"] and np.count_nonzero(look != other) <= 5:
                     return False
             self._looks.append((album["artist"], look))
-        self.cover_path(album["id"]).write_bytes(data)
-        np.savez(self.folder / "spots" / f"{album['id']}.npz", points=points, packed=packed,
-                 small=small)
+        (self.writable / "covers" / f"{album['id']}.jpg").write_bytes(data)
+        if not self.hosted:
+            np.savez(self.folder / "spots" / f"{album['id']}.npz", points=points, packed=packed,
+                     small=small)
         self.recognizer.add(album["id"], points, packed, small)
         with self._lock:
             self.albums[album["id"]] = album
@@ -187,12 +257,44 @@ class Crate:
 
     # ---- remembering it between runs ----
 
+    def pack(self, folder):
+        """Write everything a host needs into one folder. Smaller covers, one file of spots."""
+        folder = Path(folder)
+        (folder / "covers").mkdir(parents=True, exist_ok=True)
+        ids = list(self.albums)
+        covers = [self.recognizer.cover(i) for i in ids]
+        looks = []
+        for i in ids:
+            image = cv2.imread(str(self.cover_path(i)))
+            looks.append(_fingerprint(image))
+            cv2.imwrite(str(folder / "covers" / f"{i}.jpg"), cv2.resize(
+                image, (400, 400), interpolation=cv2.INTER_AREA), [cv2.IMWRITE_JPEG_QUALITY, 86])
+        if ids:
+            np.savez(folder / "pack.npz", ids=ids, counts=[len(c[0]) for c in covers],
+                     points=np.concatenate([c[0] for c in covers]),
+                     packed=np.concatenate([c[1] for c in covers]),
+                     small=np.stack([c[2] for c in covers]), looks=np.stack(looks))
+        (folder / "crate.json").write_text(json.dumps(
+            {"done": sorted(self.done), "albums": list(self.albums.values())}, ensure_ascii=False), "utf-8")
+
+    def _load_pack(self, albums):
+        pack = np.load(self.folder / "pack.npz")
+        ends = np.cumsum(pack["counts"])
+        points, packed, small, looks = (pack[k] for k in ("points", "packed", "small", "looks"))
+        for n, i in enumerate(pack["ids"].tolist()):
+            part = slice(ends[n] - pack["counts"][n], ends[n])
+            self.albums[i] = albums[i]
+            self._looks.append((albums[i]["artist"], looks[n]))
+            self.recognizer.add(i, points[part], packed[part], small[n])
+
     def _load(self):
         try:
             saved = json.loads((self.folder / "crate.json").read_text("utf-8"))
         except (OSError, ValueError):
             return
         self.done = set(saved["done"])
+        if (self.folder / "pack.npz").exists():
+            return self._load_pack({a["id"]: a for a in saved["albums"]})
         for album in saved["albums"]:
             try:
                 spots = np.load(self.folder / "spots" / f"{album['id']}.npz")
@@ -205,6 +307,8 @@ class Crate:
             self.recognizer.add(album["id"], points, packed, small)
 
     def _save(self):
+        if self.hosted:
+            return              # there's no disk to save to
         with self._lock:
             text = json.dumps({"done": sorted(self.done), "albums": list(self.albums.values())},
                               ensure_ascii=False)

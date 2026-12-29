@@ -98,8 +98,11 @@ class Recognizer:
         self._centres = None    # one typical spot per group
         self._cell = np.zeros(0, np.int32)            # which group each row is in
         self._trained_on = 0
-        self._memory = {}       # album id -> (votes, inliers, time, misses) from recent looks
+        self._memory = {}       # who is looking -> {album id: (votes, inliers, time, misses)}
         self._lock = threading.Lock()
+
+    def cover(self, album_id):
+        return self._covers[album_id]
 
     def __len__(self):
         return len(self._covers)
@@ -109,8 +112,9 @@ class Recognizer:
             self._covers[album_id] = (points, packed, small)
             self._stale = True
 
-    def look(self, image, hint=None):
+    def look(self, image, hint=None, who=""):
         """
+        `who` keeps apart people who are looking at the same time.
         Return {"id", "inliers", "quad", "spots"}. With no match, id is None and only
         spots is filled in. Corners and spots are 0..1 of the frame.
         """
@@ -132,13 +136,16 @@ class Recognizer:
                 return found
 
         now = time.monotonic()
-        past = {i: m for i, m in list(self._memory.items()) if now - m[2] < MEMORY}
+        past = {i: m for i, m in self._memory.get(who, {}).items() if now - m[2] < MEMORY}
         votes = self._vote(desc)
         for i, (old, _, _, misses) in past.items():
             # A busy background keeps voting for the same wrong covers. Once checked and
             # ruled out, they step back so that others get a turn.
             votes[i] = (votes.get(i, 0) + 0.6 * old) * 0.4 ** misses
-        self._memory = past
+        with self._lock:
+            if len(self._memory) > 200:         # people who have left
+                self._memory = {}
+            self._memory[who] = past
         best = nothing
         for i in sorted(votes, key=votes.get, reverse=True)[:SHORTLIST]:
             found = self._check(i, points, desc, gray, MIN_INLIERS_TRACKING)

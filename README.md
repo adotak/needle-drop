@@ -29,12 +29,22 @@ python app.py --phone
 
 Open the `https://` address it prints on a phone that's on the same Wi-Fi. The browser warns about the certificate because your computer made it itself, so choose to continue. Anyone on that Wi-Fi can open the page while it runs.
 
+### On the web
+
+The repo is ready for [Vercel](https://vercel.com): import it there and it deploys by itself. While the site is being built, `build.py` downloads the starter covers from Apple, which takes a few minutes, and they ship with the site.
+
+A web host works differently from your own computer, so a few things change:
+
+- Camera pictures are sent to the site to recognise the cover. They aren't kept.
+- Albums you search for are remembered per visitor, in a cookie. The last 60 are kept.
+- Everyone shares Apple's limit of about 20 searches a minute.
+
 ## Full songs with Spotify
 
 Out of the box you get Apple's previews, usually 30 seconds long. With Spotify Premium you can play whole songs. Press **Full songs** at the top right and follow the steps. In short:
 
 1. Log in to [Spotify's developer dashboard](https://developer.spotify.com/dashboard) with your Premium account and create an app.
-2. Add `http://127.0.0.1:5050/spotify` as a Redirect URI. It has to match exactly, and `localhost` won't work.
+2. Add `http://127.0.0.1:5050/spotify` as a Redirect URI. It has to match exactly, and `localhost` won't work. For a site on the web, add `https://your-site/spotify` too.
 3. Tick Web API and Web Playback SDK, and save.
 4. Paste the app's Client ID into Needle Drop and allow access on Spotify's page.
 
@@ -49,9 +59,9 @@ Spotify doesn't share the sound itself, so with full songs on:
 | Fist gesture | Muffles | Turns it down |
 | Speed, crackle and a groove that follows the music | Yes | No |
 
-If Spotify doesn't have an album, you get the preview. Full songs only work on the computer that runs the app, without `--phone`.
+If Spotify doesn't have an album, you get the preview. Full songs work at `127.0.0.1` and on a site on the web, but not with `--phone`.
 
-Spotify's [developer policy](https://developer.spotify.com/policy) covers this: non-commercial use, no mixing Spotify with other audio, and no blending it with another service's content. Needle Drop never plays both at once, but it does use Apple's covers and previews elsewhere, so read the policy before you put a version of this online for other people.
+Spotify's [developer policy](https://developer.spotify.com/policy) covers this: non-commercial use, no mixing Spotify with other audio, and no blending it with another service's content. Needle Drop never plays both at once, but it does use Apple's covers and previews elsewhere, so read the policy before you share a version of this online. A new Spotify app also only lets in people you've added to it in the dashboard, up to 5.
 
 ## Hand gestures
 
@@ -73,7 +83,7 @@ With the camera open and the cover out of the way, your hand puts on the album's
 
 The hand button on the camera shows this list, lights up the gesture you're making, and turns gestures on or off. They pause while a cover is in view.
 
-The video never leaves your computer. Your browser follows the hand itself with Google's [MediaPipe Hands](https://www.npmjs.com/package/@mediapipe/hands), which it downloads once (about 13 MB). MediaPipe gives 21 points on the hand, and `static/gesture-reader.js` turns those into gestures with plain geometry: a finger is out if its tip is further from the wrist than its middle joint. That's a good file to read, or to add a gesture of your own to.
+Your hand is followed in the browser itself, so no video is sent anywhere for gestures. It's done with Google's [MediaPipe Hands](https://www.npmjs.com/package/@mediapipe/hands), which the browser downloads once (about 13 MB). MediaPipe gives 21 points on the hand, and `static/gesture-reader.js` turns those into gestures with plain geometry: a finger is out if its tip is further from the wrist than its middle joint. That's a good file to read, or to add a gesture of your own to.
 
 ## Things to play with
 

@@ -6,7 +6,10 @@ const $ = id => document.getElementById(id);
 const wait = ms => new Promise(done => setTimeout(done, ms));
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const stage = $("stage"), video = $("video"), photo = $("photo"), sleeve = $("sleeve"), slot = $("slot");
-const dead = "The app has stopped answering. Is it still running in your terminal?";
+const online = location.protocol === "https:" && !location.port;      // on a web host, not your own computer
+const dead = online ? "The site isn't answering. Check your internet connection."
+  : "The app has stopped answering. Is it still running in your terminal?";
+const me = Math.random().toString(36).slice(2);     // so the server can tell people apart
 
 const hint = text => { if ($("hint").textContent !== text) $("hint").textContent = text; };
 
@@ -41,7 +44,8 @@ export class Camera {
 
   async open() {
     if (!navigator.mediaDevices) return hint("The camera needs https. Start the app with --phone and use the https address.");
-    hint("Allow the camera when your browser asks.");
+    hint("Allow the camera when your browser asks."
+      + (online ? " Pictures are sent to this site to recognise the cover, and aren't kept." : ""));
     try {
       video.srcObject = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } },
@@ -109,7 +113,7 @@ export class Camera {
     shot.height = Math.round(h * part.size * scale);
     shot.getContext("2d").drawImage(this.#picture, w * part.x, h * part.y, w * part.size, h * part.size, 0, 0, shot.width, shot.height);
     const body = await new Promise(done => shot.toBlob(done, "image/jpeg", 0.8));
-    const answer = await fetch("/api/look" + (known ? `?hint=${known}` : ""), { method: "POST", body });
+    const answer = await fetch(`/api/look?who=${me}` + (known ? `&hint=${known}` : ""), { method: "POST", body });
     if (!answer.ok) throw new Error(`Look answered ${answer.status}`);
     const found = await answer.json(), whole = ([x, y]) => [part.x + x * part.size, part.y + y * part.size];
     return { ...found, spots: found.spots.map(whole), quad: found.quad?.map(whole) };

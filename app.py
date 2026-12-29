@@ -6,6 +6,7 @@ Needle Drop. Show the camera an album cover and a song from it starts playing.
 """
 
 import argparse
+import os
 import socket
 import webbrowser
 from pathlib import Path
@@ -22,7 +23,8 @@ from crate import Crate
 HERE = Path(__file__).parent
 app = Flask(__name__, static_folder="static")
 app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
-crate = None    # set in start()
+crate = None    # set in start(), or below on a web host
+MOST_DUG = 60   # albums remembered per visitor on a web host
 
 
 @app.get("/")
@@ -31,8 +33,20 @@ def home():
     return app.send_static_file("index.html")
 
 
+def dug():
+    """
+    On a web host: the albums this visitor has looked up, from a cookie. Each request may
+    reach a different server, so this is how they all know about them.
+    """
+    ids = request.cookies.get("dug", "") if crate.hosted else ""
+    return ids.split(".")[:MOST_DUG] if ids else []
+
+
 @app.get("/api/crate")
 def list_crate():
+    if crate.hosted:
+        crate.tick()
+        find(dug())
     return jsonify(crate.snapshot(request.args.get("since", -1, int)))
 
 
@@ -41,8 +55,19 @@ def dig():
     term = str((request.get_json(silent=True) or {}).get("term", "")).strip()[:100]
     if not term:
         abort(400)
-    crate.dig(term)
-    return jsonify(ok=True)
+    if not crate.hosted:
+        crate.dig(term)
+        return jsonify(ok=True)
+    try:
+        ids, added = crate.dig_now(term)
+    except Exception as e:
+        print(f"[app] looking for {term!r} failed: {e!r}")
+        abort(502)
+    answer = jsonify(ok=True, added=added, albums=crate.list(ids))
+    ids = [i for i in ids if i not in shipped]
+    ids = list(dict.fromkeys(ids + dug()))[:MOST_DUG]
+    answer.set_cookie("dug", ".".join(ids), max_age=180 * 86400, httponly=True, samesite="Lax", secure=True)
+    return answer
 
 
 @app.post("/api/look")
@@ -52,20 +77,42 @@ def look():
     frame = cv2.imdecode(data, cv2.IMREAD_COLOR) if len(data) else None
     if frame is None:
         abort(400)
-    return jsonify(crate.recognizer.look(frame, hint=request.args.get("hint")))
+    find(dug())
+    return jsonify(crate.recognizer.look(frame, hint=request.args.get("hint"),
+                                       who=request.args.get("who", "")[:40]))
+
+
+def find(ids):
+    """Look up albums this server hasn't seen. Returns False if Apple can't be reached."""
+    try:
+        crate.ensure(ids)
+        return True
+    except Exception as e:
+        print(f"[app] looking up {ids} failed: {e!r}")
+        return False
+
+
+def known(album_id):
+    """404 for albums that don't exist, 502 if we can't find out."""
+    if album_id in crate.albums:
+        return
+    reached = not crate.hosted or find(list(dict.fromkeys(dug() + [album_id])))
+    if album_id not in crate.albums:
+        abort(404 if reached else 502)
 
 
 @app.get("/api/cover/<album_id>")
 def cover(album_id):
-    if album_id not in crate.albums:
-        abort(404)
-    return send_file(crate.cover_path(album_id).resolve(), max_age=86400)
+    known(album_id)
+    answer = send_file(crate.cover_path(album_id).resolve(), max_age=86400)
+    if crate.hosted:        # let the host keep a copy near the visitor
+        answer.headers["CDN-Cache-Control"] = "max-age=604800"
+    return answer
 
 
 @app.get("/api/album/<album_id>")
 def album(album_id):
-    if album_id not in crate.albums:
-        abort(404)
+    known(album_id)
     try:
         songs = crate.songs(album_id)
     except Exception as e:
@@ -79,7 +126,12 @@ def album(album_id):
 @app.get("/api/preview/<album_id>/<song_id>")
 def preview(album_id, song_id):
     """Pass Apple's 30-second preview through, so the page may scratch it. Nothing is saved."""
-    songs = crate.albums.get(album_id, {}).get("songs") or []
+    known(album_id)
+    try:
+        songs = crate.songs(album_id)
+    except Exception as e:
+        print(f"[app] songs for {album_id} failed: {e!r}")
+        abort(502)
     song = next((s for s in songs if s["id"] == song_id), None)
     if not song:
         abort(404)
@@ -103,6 +155,16 @@ def wifi_address():
             return "127.0.0.1"
 
 
+def starter_artists():
+    lines = (HERE / "starter_artists.txt").read_text("utf-8").splitlines()
+    return [line.strip() for line in lines if line.strip() and not line.startswith("#")]
+
+
+if os.environ.get("VERCEL"):        # there, nobody calls start()
+    crate = Crate(HERE / "hosted", starters=starter_artists(), hosted=True)
+    shipped = set(crate.albums)     # what came with the site
+
+
 def start():
     global crate
     options = argparse.ArgumentParser(description="Play a song by showing its album cover.")
@@ -112,10 +174,8 @@ def start():
     options.add_argument("--no-browser", action="store_true", help="don't open a browser tab")
     args = options.parse_args()
 
-    lines = (HERE / "starter_artists.txt").read_text("utf-8").splitlines()
-    starters = [line.strip() for line in lines if line.strip() and not line.startswith("#")]
     print("Opening the crate...")
-    crate = Crate(HERE / "data", args.country.lower(), starters)
+    crate = Crate(HERE / "data", args.country.lower(), starter_artists())
 
     # Browsers only allow the camera on localhost or over https, so phones need https.
     # It's 127.0.0.1 rather than localhost because Spotify's login doesn't accept localhost.

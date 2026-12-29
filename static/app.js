@@ -375,17 +375,22 @@ async function refresh() {
     state = await (await fetch(`/api/crate?since=${version}`)).json();
     version = state.version;
     if (state.albums) { albums = state.albums; showAlbums(); }
-    if (waitingFor && state.lastDig?.term === waitingFor.term) {
-      const { added } = state.lastDig, { term, play } = waitingFor;
-      waitingFor = null;
-      tell(added ? `Added ${added} from "${term}".` : `Nothing new found for "${term}".`);
-      const best = rank($("term").value)[0];
-      if (play && added && best) playFound(best);
-    }
+    if (waitingFor && state.lastDig?.term === waitingFor.term) dug(state.lastDig.added);
     if (!note) $("count").textContent = state.error || (waitingFor ? `Looking for "${waitingFor.term}"...`
       : state.busy ? `Adding covers, ${albums.length} so far` : "");
   } catch { $("count").textContent = "The app isn't answering."; }
-  setTimeout(refresh, waitingFor ? 600 : state?.busy ? 1500 : 6000);
+  // A web host answers a search straight away, so there's no need to keep asking it.
+  if (state?.hosted && !state.busy) return;
+  setTimeout(refresh, state?.hosted ? 4000 : waitingFor ? 600 : state?.busy ? 1500 : 6000);
+}
+
+// A search for new albums has finished.
+function dug(added) {
+  const { term, play } = waitingFor;
+  waitingFor = null;
+  tell(added ? `Added ${added} from "${term}".` : `Nothing new found for "${term}".`);
+  const best = rank($("term").value)[0];
+  if (play && added && best) playFound(best);
 }
 
 // How many letters have to change to turn a into b, giving up above 2.
@@ -426,12 +431,25 @@ function showAlbums() {
   $("more").hidden = !$("term").value.trim();
 }
 
-function dig(play) {
+async function dig(play) {
   const term = $("term").value.trim();
   if (!term) return $("term").focus();
-  waitingFor = { term, play };
+  const mine = waitingFor = { term, play };
   $("count").textContent = `Looking for "${term}"...`;
-  fetch("/api/dig", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ term }) }).catch(() => {});
+  try {
+    const answer = await fetch("/api/dig", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ term }) });
+    if (!answer.ok) throw new Error(`Dig answered ${answer.status}`);
+    const found = (await answer.json()).albums;
+    if (!found) return;         // on your own computer, refresh() hears when it's done
+    const fresh = found.filter(a => !albums.some(b => b.id === a.id));
+    albums = [...albums, ...fresh];
+    showAlbums();
+    if (waitingFor === mine) dug(fresh.length);
+  } catch {
+    if (waitingFor !== mine) return;
+    waitingFor = null;
+    tell("Apple's catalogue isn't answering. Try again in a minute.");
+  }
 }
 
 $("term").oninput = () => { showAlbums(); shelf.centre($("term").value.trim() ? 0 : 12); };
