@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Needle Drop</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='16' fill='%231d1440'/><circle cx='16' cy='16' r='6' fill='%23e2382e'/><circle cx='16' cy='16' r='1.5' fill='%23fff'/></svg>">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<main>
+  <section id="stage" aria-label="Camera">
+    <video id="video" playsinline muted hidden></video>
+    <img id="photo" alt="Your photo" hidden>
+
+    <!-- Laid over the picture. app.js bends it to sit exactly on the cover. -->
+    <div id="sleeve" hidden>
+      <div id="frame"></div>
+      <div id="slot"><div class="disc"></div></div>
+    </div>
+
+    <div id="invite">
+      <div id="drawing" aria-hidden="true"><div class="disc"></div><div id="card"></div></div>
+      <h1>Hold up an album. Hear&nbsp;it.</h1>
+      <div class="row">
+        <button id="open" class="big">Open the camera</button>
+        <label class="button big quiet" for="file">Use a photo</label>
+      </div>
+    </div>
+
+    <p id="hint" role="status"></p>
+    <button id="close" hidden>Close camera</button>
+  </section>
+
+  <section id="deck" aria-label="Turntable">
+    <div id="platter" tabindex="0" role="slider" aria-label="Song position. Drag the record to scratch."
+         aria-valuemin="0" aria-valuemax="30" aria-valuenow="0">
+      <div id="record" class="disc" hidden></div>
+    </div>
+    <svg id="arm" viewBox="0 0 100 100" aria-hidden="true">
+      <g id="armTurn">
+        <path d="M91 14 L91 56 L79 74" fill="none" stroke="var(--ground)" stroke-width="3" stroke-linejoin="round"/>
+        <path d="M91 14 L91 56 L79 74" fill="none" stroke="var(--ink)" stroke-width="1.7" stroke-linejoin="round"/>
+        <rect x="87.6" y="3.5" width="6.8" height="8" rx="1" fill="var(--ink)"/>
+        <path d="M81.6 72.6 L77.4 80.4 L73.6 77.8 L78.3 70.5 Z" fill="var(--accent)"/>
+      </g>
+      <circle cx="91" cy="16" r="5" fill="var(--ink)"/><circle cx="91" cy="16" r="1.8" fill="var(--ground)"/>
+    </svg>
+  </section>
+
+  <section id="notes" aria-label="Now playing">
+    <div id="title">
+      <h2 id="name">Nothing on the turntable</h2>
+      <p id="by">Show an album to the camera, or pick one from the crate.</p>
+      <div class="row" id="controls" hidden>
+        <button id="pause">Pause</button>
+        <button id="another">Another song</button>
+        <a id="apple" target="_blank" rel="noopener">Open in Apple Music</a>
+      </div>
+    </div>
+    <ol id="songs"></ol>
+  </section>
+
+  <section id="crate" aria-label="Crate">
+    <form id="dig">
+      <label for="term">Find or add an album</label>
+      <input id="term" autocomplete="off" placeholder="Artist or album">
+      <button>Add to crate</button>
+      <span id="count" role="status"></span>
+    </form>
+    <div id="bin"></div>
+  </section>
+</main>
+
+<input type="file" id="file" accept="image/*">
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>

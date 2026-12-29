@@ -1,0 +1,32 @@
+# The crate starts with these artists' albums, plus Apple's top 100 chart.
+# One artist per line. New lines are picked up the next time you start the app.
+Pink Floyd
+The Beatles
+Nirvana
+Michael Jackson
+Nusrat Fateh Ali Khan
+Daft Punk
+Kendrick Lamar
+The Weeknd
+Junoon
+Atif Aslam
+Taylor Swift
+Arctic Monkeys
+Fleetwood Mac
+Radiohead
+Queen
+Billie Eilish
+Tyler, The Creator
+Frank Ocean
+Kanye West
+Drake
+Strings
+Hasan Raheem
+Ali Sethi
+Abida Parveen
+A.R. Rahman
+Arijit Singh
+Linkin Park
+Gorillaz
+Coldplay
+Adele
