@@ -27,8 +27,12 @@ export class Player extends EventTarget {
     this.ear.fftSize = 2048;
     this.ear.smoothingTimeConstant = 0.6;
     this.bins = new Uint8Array(this.ear.frequencyBinCount);
-    this.node.connect(this.ear);
-    this.node.connect(this.out);
+    this.wall = this.audio.createBiquadFilter();    // muffles the song, like a wall would
+    this.wall.type = "lowpass";
+    this.wall.frequency.value = 20000;
+    this.node.connect(this.wall);
+    this.wall.connect(this.ear);
+    this.wall.connect(this.out);
     this.out.connect(this.audio.destination);
     this.node.port.onmessage = ({ data }) => {
       if (data.ended) this.dispatchEvent(new Event("ended"));
@@ -65,6 +69,14 @@ export class Player extends EventTarget {
 
   setRate(rate) { this.rate = rate; if (this.playing) this.spin(rate); }
   setVolume(volume) { this.#volume = volume; this.out?.gain.setTargetAtTime(volume, this.audio.currentTime, 0.02); }
+
+  muffle(on) {
+    if (!this.wall) return;
+    const now = this.audio.currentTime;
+    this.wall.frequency.cancelScheduledValues(now);
+    this.wall.frequency.setTargetAtTime(on ? 240 : 20000, now, on ? 0.12 : 0.05);
+    this.wall.Q.setTargetAtTime(on ? 4 : 0.7, now, 0.1);
+  }
 
   // How loud each of `count` bands is right now, low notes first, 0..1.
   levels(count) {

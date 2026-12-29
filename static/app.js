@@ -2,6 +2,8 @@
 
 import { Camera } from "/static/camera.js";
 import { Deck } from "/static/deck.js";
+import { cue, light, showGuide } from "/static/gesture-guide.js";
+import { Gestures } from "/static/gestures.js";
 import { Player, loudness } from "/static/player.js";
 import { Shelf } from "/static/shelf.js";
 import { drawTitle, setTitle } from "/static/title.js";
@@ -14,10 +16,11 @@ let current = null;         // the album on the turntable
 let song = null;
 let turn = 0;               // goes up with every new song, so slow older ones give up
 let recent = [];            // songs already played from this album
+let played = [];            // the same in order, for going back
 
 const player = new Player();
 const deck = new Deck(player, setPlaying);
-const camera = new Camera(id => putOn(id, true), () => current?.id);
+const camera = new Camera(id => putOn(id, true), () => current?.id, watchHands);
 const shelf = new Shelf((id, box) => { player.wake(); if (id !== current?.id) putOn(id, false, box); });
 
 $("open").onclick = () => { player.wake(); camera.open(); };
@@ -34,6 +37,7 @@ async function putOn(id, fromCamera = false, box = null) {
   current = { id };
   song = null;
   recent = [];
+  played = [];
   player.stop();
   deck.lift();
   deck.takeOff();
@@ -95,6 +99,7 @@ async function playSong(next, skips = 0) {
   const mine = ++turn, album = current;
   song = next;
   recent.push(next.id);
+  played.push(next);
   player.stop();
   deck.lift();
   deck.loaded = false;
@@ -138,6 +143,52 @@ async function setPlaying(on) {
 }
 player.addEventListener("ended", () => { if (current?.songs?.length) playSong(pick()); });
 $("another").onclick = () => playSong(pick());
+
+function back() {
+  played.pop();                               // the one that's on now
+  playSong(played.pop() ?? song);
+}
+
+// ---------- hand gestures ----------
+
+const gestures = new Gestures(withAlbum({
+  next() { cue("Next song", -1); playSong(pick()); },
+  previous() { cue("Previous song", 1); back(); },
+  toggle() { cue(player.playing ? "Stop" : "Play"); setPlaying(!player.playing); },
+  encore() { cue("One more time"); played.pop(); playSong(song); },
+  muffle(on) { player.muffle(on); if (on) cue("Muffled"); },
+  volume(change) { cue(`Volume ${deck.nudgeVolume(change)}`, 0, true); },
+  scratch(speed) {
+    if (speed === null) return deck.letGo();
+    deck.grab();
+    deck.scratch(speed);
+    cue("Scratching", 0, true);
+  },
+}, {
+  surprise() { cue("Surprise!"); shelf.surprise(); },
+}), showGuide, () => camera.hasCover);      // hands holding a cover aren't gesturing
+
+// The first group needs an album on the turntable, the second always works.
+function withAlbum(needs, always) {
+  const guarded = Object.entries(needs).map(([name, run]) => [name, (...args) => {
+    if (song) run(...args);
+    else if (name === "next" || name === "previous" || name === "toggle") cue("Show an album first");
+  }]);
+  return { ...Object.fromEntries(guarded), ...always };
+}
+
+let wantGestures = true;
+try { wantGestures = localStorage.getItem("gestures") !== "off"; } catch {}
+
+function watchHands() {
+  if (camera.isLive && wantGestures) gestures.start($("video"), camera.mirrored);
+  else gestures.stop();
+}
+$("gestures").onclick = () => {
+  wantGestures = gestures.state !== "on" && gestures.state !== "loading";
+  try { localStorage.setItem("gestures", wantGestures ? "on" : "off"); } catch {}
+  watchHands();
+};
 
 // ---------- the page's colours ----------
 
@@ -234,7 +285,9 @@ async function demo() {
 }
 
 function frame(now) {
-  camera.draw(now);
+  const { pose, progress } = gestures.reader;
+  camera.draw(now, { points: gestures.points, pose, progress });
+  light(gestures.points && !camera.hasCover ? pose : null);
   deck.draw();
   shelf.draw();
   drawTitle(now, player);

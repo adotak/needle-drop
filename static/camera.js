@@ -1,5 +1,7 @@
 // The camera (or a photo): looks for a cover, and draws on top of the picture.
 
+import { palmCentre, palmSize } from "/static/gesture-reader.js";
+
 const $ = id => document.getElementById(id);
 const wait = ms => new Promise(done => setTimeout(done, ms));
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -12,14 +14,21 @@ export class Camera {
   #picture = null;          // the <video> or <img> being looked at
   #goal = null;             // the cover's corners, 0..1 of the picture
   #corners = null;          // the same on screen, gliding toward the goal
+  #hand = null; #trail = [];
+  mirrored = false;         // you face a laptop's camera, so it's shown as a mirror
   #dots = []; #lockedAt = 0; #shot = document.createElement("canvas");
 
   // onAlbum(id) is called when a cover is found. playing() says which album is on.
-  constructor(onAlbum, playing) {
+  // onChange() is called when the camera opens or closes.
+  constructor(onAlbum, playing, onChange) {
     this.onAlbum = onAlbum;
+    this.onChange = onChange;
     this.playing = playing;
     $("close").onclick = () => this.close();
   }
+
+  get isLive() { return this.#picture === video; }
+  get hasCover() { return !!this.#goal; }
 
   // ---- looking ----
 
@@ -38,12 +47,14 @@ export class Camera {
         NotReadableError: "Another app is using the camera. Close it, then try again.",
       }[e.name] ?? `The camera didn't start (${e.name}).`);
     }
+    this.mirrored = video.srcObject.getVideoTracks()[0].getSettings().facingMode !== "environment";
     this.#show(video);
     this.#watch();
   }
 
   async usePhoto(file) {
     this.close();
+    this.mirrored = false;
     photo.src = URL.createObjectURL(file);
     try { await photo.decode(); } catch { return hint("That file isn't a picture the browser can open."); }
     this.#show(photo);
@@ -107,11 +118,12 @@ export class Camera {
         candidate = null;
         this.#aim(null);
       }
-      if (!found.id && performance.now() - since > 6000)
+      if (this.playing()) hint("");
+      else if (!found.id && performance.now() - since > 6000)
         hint("No match yet. Fill more of the picture, tilt away glare, or add the artist below.");
-      else if (!this.playing()) hint("Hold an album cover up to the camera.");
-      else hint(found.id ? "" : "Show another album to change the record.");
-      await wait(found.id ? 15 : 90);
+      else hint("Hold an album cover up to the camera.");
+      // Look less often while music plays, to leave the computer time to follow your hands.
+      await wait(found.id ? 15 : this.playing() ? 250 : 90);
     }
   }
 
@@ -120,13 +132,18 @@ export class Camera {
     video.hidden = what !== video;
     photo.hidden = what !== photo;
     $("invite").hidden = !!what;
-    $("close").hidden = !what;
+    $("tools").hidden = !what;
+    $("gestures").hidden = what !== video;
+    video.classList.toggle("mirrored", this.mirrored);
     $("close").textContent = what === photo ? "Close photo" : "Close camera";
     this.#corners = null;
     this.#dots = [];
+    this.#trail = [];
+    this.#hand = null;
     this.#aim(null);
     sleeve.classList.remove("pull");
     sleeve.hidden = !what;
+    this.onChange();
   }
 
   // ---- drawing on the picture ----
@@ -143,6 +160,7 @@ export class Camera {
 
   // Where a 0..1 point of the picture lands on screen (object-fit: cover or contain).
   #onStage([x, y]) {
+    if (this.mirrored) x = 1 - x;
     const [w, h] = this.#size(), W = stage.clientWidth, H = stage.clientHeight;
     const scale = (this.#picture === video ? Math.max : Math.min)(W / w, H / h);
     return [(x - 0.5) * w * scale + W / 2, (y - 0.5) * h * scale + H / 2];
@@ -152,13 +170,16 @@ export class Camera {
   #pop({ id, spots }) {
     const now = performance.now();
     if (calm || (id && this.#goal && now - this.#lockedAt > 1800)) return;   // seen enough
+    if (!id && this.playing()) return;      // not searching, just waiting for the next one
     for (const spot of spots) if (Math.random() < (id ? 0.3 : 0.45)) this.#dots.push({ spot, hit: !!id, born: now + Math.random() * 120 });
     if (this.#dots.length > 240) this.#dots.splice(0, this.#dots.length - 240);
   }
 
-  draw(now) {
+  // `hand` has the points to draw (0..1, as shown on screen), the pose and its progress.
+  draw(now, hand) {
     if (!this.#picture) return;
     const W = stage.clientWidth, H = stage.clientHeight;
+    sleeve.classList.toggle("waiting", !this.#goal && !!this.playing());
     // With no cover in view, the frame waits in the middle.
     const s = Math.min(W, H) * 0.31, x = W / 2, y = H / 2;
     const next = this.#goal?.map(q => this.#onStage(q)) ?? [[x - s, y - s], [x + s, y - s], [x + s, y + s], [x - s, y + s]];
@@ -167,6 +188,50 @@ export class Camera {
     this.#corners = this.#corners?.map((c, i) => c.map((v, k) => v + (next[i][k] - v) * ease)) ?? next;
     sleeve.style.transform = bend(400, this.#corners);
     this.#drawDots(now, W, H);
+    this.#drawHand(now, hand);
+  }
+
+  #drawHand(now, hand) {
+    this.#trail = this.#trail.filter(t => now - t.now < 260);
+    if (!hand?.points || this.hasCover) { this.#hand = null; return; }
+    // The points are already mirrored, so undo what #onStage does about that.
+    const goal = hand.points.map(([x, y]) => this.#onStage([this.mirrored ? 1 - x : x, y]));
+    this.#hand = this.#hand?.map((p, i) => p.map((v, k) => v + (goal[i][k] - v) * (calm ? 1 : 0.55))) ?? goal;
+    const p = this.#hand, size = palmSize(p), [x, y] = palmCentre(p), ctx = $("spots").getContext("2d");
+    const color = getComputedStyle(document.documentElement);
+    const ground = color.getPropertyValue("--ground"), ink = color.getPropertyValue("--ink"), accent = color.getPropertyValue("--accent");
+    const line = (points, width, style) => {
+      ctx.lineWidth = width;
+      ctx.strokeStyle = style;
+      ctx.beginPath();
+      points.forEach((q, i) => i ? ctx.lineTo(...q) : ctx.moveTo(...q));
+      ctx.stroke();
+    };
+    ctx.globalAlpha = 1;
+    ctx.lineCap = ctx.lineJoin = "round";
+
+    if (hand.pose === "palm" || hand.pose === "flat") this.#trail.push({ x, y, now });
+    if (this.#trail.length > 2) {
+      ctx.globalAlpha = 0.45;
+      line(this.#trail.map(t => [t.x, t.y]), size * 0.5, accent);
+      ctx.globalAlpha = 1;
+    }
+    const bones = [[0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [5, 9, 10, 11, 12], [9, 13, 14, 15, 16], [0, 17, 18, 19, 20], [13, 17]];
+    const thick = Math.max(3, size * 0.09);
+    for (const [width, style] of [[thick * 2, ink], [thick, ground]]) for (const bone of bones) line(bone.map(i => p[i]), width, style);
+    if (hand.pose === "pinch") {
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc((p[4][0] + p[8][0]) / 2, (p[4][1] + p[8][1]) / 2, thick * 2.2, 0, 7);
+      ctx.fill();
+    }
+    if (hand.progress > 0.05) {     // a held gesture: the ring fills, then it happens
+      ctx.lineWidth = thick * 1.8;
+      ctx.strokeStyle = accent;
+      ctx.beginPath();
+      ctx.arc(x, y, size * 1.15, -Math.PI / 2, -Math.PI / 2 + hand.progress * 2 * Math.PI);
+      ctx.stroke();
+    }
   }
 
   #drawDots(now, W, H) {
@@ -201,7 +266,8 @@ export class Camera {
     if (calm || !this.#goal) return null;
     this.draw(performance.now());
     const middle = this.#corners.reduce((sum, c) => sum + c[0], 0) / 4;
-    slot.className = middle > stage.clientWidth / 2 ? "left" : "";   // the side with more room
+    // The side with more room. In a mirror, the cover's left is on the right.
+    slot.className = (middle > stage.clientWidth / 2) !== this.mirrored ? "left" : "";
     sleeve.style.setProperty("--art", art);
     sleeve.classList.remove("pull");
     sleeve.offsetWidth;             // let the browser see the start before the end

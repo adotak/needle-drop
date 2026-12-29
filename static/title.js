@@ -38,7 +38,7 @@ export function fit() {
   let size = lines === 1 ? (small ? 60 : innerHeight < 780 ? 76 : 96) : (small ? 42 : innerHeight < 780 ? 42 : 58);
   do el.style.fontSize = `${size}px`; while ((el.scrollHeight > size * (lines + 0.45) || el.scrollWidth > el.clientWidth) && (size -= 2) > 20);
   // How far a letter may grow before it hits what's above it.
-  room = lines === 1 ? 0.85 : 0.22;
+  room = lines === 1 ? 0.6 : 0.22;
   const left = el.getBoundingClientRect().left;
   for (const l of letters) l.x = l.el.offsetLeft + l.el.offsetWidth / 2 + left;
 }

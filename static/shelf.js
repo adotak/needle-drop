@@ -7,7 +7,7 @@ const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const TILT = 64, STEP = 40;         // degrees a cover is turned, pixels between covers
 
 export class Shelf {
-  #list = []; #items = new Map(); #at = 0; #goal = 0; #drawn = null; #playing = null; #touched = false;
+  #list = []; #items = new Map(); #at = 0; #goal = 0; #drawn = null; #playing = null; #touched = false; #spinning = false;
   #empty = document.createElement("p");
 
   constructor(onPlay) {
@@ -57,7 +57,8 @@ export class Shelf {
 
   // Spin through the crate and stop somewhere random.
   async surprise() {
-    if (!this.#list.length) return;
+    if (!this.#list.length || this.#spinning) return;
+    this.#spinning = true;
     const from = this.#at, n = this.#list.length;
     let to = Math.floor(Math.random() * n);
     if (n > 1 && this.#list[to].id === this.#playing) to = (to + 1) % n;
@@ -72,6 +73,7 @@ export class Shelf {
         requestAnimationFrame(step);
       });
     }
+    this.#spinning = false;
     this.#go(to);
     this.#play(to);
   }

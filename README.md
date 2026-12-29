@@ -29,6 +29,24 @@ python app.py --phone
 
 Open the `https://` address it prints on a phone that's on the same Wi-Fi. The browser warns about the certificate because your computer made it itself, so choose to continue. Anyone on that Wi-Fi can open the page while it runs.
 
+## Hand gestures
+
+With the camera open and an album on, put your phone or cover down and use your hands:
+
+| Do this | To |
+| --- | --- |
+| Swipe an open hand right or left | Play the next or previous song |
+| Hold up an open hand until the ring fills | Stop or start |
+| Pinch thumb and index finger, other fingers up, and move sideways | Scratch the record in the air |
+| Point one finger up, then raise or lower your hand | Change the volume |
+| Make a fist | Muffle the music, like it's next door. Open your hand to let it back in |
+| Hold up two fingers | Spin the crate and play a surprise album |
+| Hold up rock horns | Play the song again from the start |
+
+Stand so your hand and wrist are both in the picture, with some light on them. Gestures pause while you're holding up a cover. **Turn gestures off** is next to **Close camera**.
+
+The video never leaves your computer. Your browser follows the hand itself with Google's [MediaPipe Hands](https://www.npmjs.com/package/@mediapipe/hands), which it downloads once (about 13 MB). MediaPipe gives 21 points on the hand, and `static/gesture-reader.js` turns those into gestures with plain geometry: a finger is out if its tip is further from the wrist than its middle joint. That's a good file to read, or to add a gesture of your own to.
+
 ## Things to play with
 
 - **Scratch.** Grab the record while it plays and move it, backwards too.
@@ -55,7 +73,7 @@ Nearly blank covers, like the Beatles' White Album, have too little detail to re
 
 ## How it works
 
-There's no machine-learning model. It's classic computer vision, in `recognizer.py`:
+Recognising covers needs no machine-learning model. It's classic computer vision, in `recognizer.py`:
 
 1. **Describe.** SIFT finds up to 500 distinctive spots on each cover and describes each with 128 numbers that barely change when the cover is turned, moved away or dimmed.
 2. **Vote.** Spots from the camera frame vote for the cover with the closest description. The top five go through.
@@ -75,6 +93,9 @@ The scratching works because the disc's angle *is* the song's position. `scratch
 | `static/camera.js` | Camera, photo, and what's drawn on top of them |
 | `static/deck.js` | Record, tonearm, scratching and faders |
 | `static/shelf.js` | The crate you flick through |
+| `static/gestures.js` | Runs the hand tracker |
+| `static/gesture-reader.js` | Turns hand points into gestures |
+| `static/gesture-guide.js` | The strip of little hands, and the words that confirm a gesture |
 | `static/title.js` | The title that moves with the music |
 | `static/player.js`, `static/scratch-worklet.js` | Sound |
 
@@ -91,6 +112,12 @@ pip install pytest
 python -m pytest
 ```
 
+The gesture tests need [Node](https://nodejs.org) instead:
+
+```
+node --test tests/gestures.test.mjs
+```
+
 ## Credits
 
-Covers and 30-second previews come from Apple's [iTunes Search API](https://performance-partners.apple.com/search-api), which needs no key. Previews are streamed and never saved. The covers and music belong to their owners. The font is [Archivo](https://github.com/Omnibus-Type/Archivo), under the SIL Open Font License.
+Covers and 30-second previews come from Apple's [iTunes Search API](https://performance-partners.apple.com/search-api), which needs no key. Previews are streamed and never saved. The covers and music belong to their owners. The font is [Archivo](https://github.com/Omnibus-Type/Archivo), under the SIL Open Font License. Hand tracking is MediaPipe by Google, under Apache 2.0, and `tests/hands.json` holds points it found in its sample photos.

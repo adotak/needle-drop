@@ -31,7 +31,7 @@ const LAST = turnForPart(1);
 
 export class Deck {
   loaded = false;                   // is there a song under the needle?
-  #turn = REST; #arm = "rest"; #held = REST; #hand = null; #row = null;
+  #turn = REST; #arm = "rest"; #held = REST; #hand = null; #row = null; #volume = null;
 
   // `press` is called when the person starts or stops the record themselves.
   constructor(player, press) {
@@ -49,6 +49,7 @@ export class Deck {
       player.setRate(speed);
       $("rpm").textContent = `${Math.round(33.33 * speed)} rpm`;
     };
+    $("volume").onpointerdown = $("volume").onkeydown = () => { this.#volume = null; };
     $("volume").oninput = () => player.setVolume(($("volume").value / 100) ** 1.5);
     $("volume").oninput();
   }
@@ -159,6 +160,30 @@ export class Deck {
 
   // ---- hands on ----
 
+  // A hand on the record, from the mouse or from the camera. False if there's nothing to hold.
+  grab() {
+    if (!this.needleDown || !this.loaded || this.#hand) return false;
+    this.#hand = { wasPlaying: this.player.playing };
+    this.player.spin(0, true);
+    return true;
+  }
+  scratch(speed) { if (this.#hand) this.player.spin(speed, true); }
+  letGo() {
+    const hand = this.#hand;
+    if (!hand) return;
+    clearTimeout(hand.still);
+    this.#hand = null;
+    this.press(hand.wasPlaying);
+  }
+
+  // Moves the volume fader by part of its length. Returns the new volume, 0..100.
+  nudgeVolume(change) {
+    this.#volume = Math.max(0, Math.min(100, (this.#volume ?? +$("volume").value) + change * 100));
+    $("volume").value = this.#volume;
+    $("volume").oninput();
+    return Math.round(this.#volume);
+  }
+
   #scratching() {
     const { player } = this, platter = $("platter");
     const angleOf = e => {
@@ -166,14 +191,13 @@ export class Deck {
       return Math.atan2(e.clientY - box.top - box.height / 2, e.clientX - box.left - box.width / 2) / rad;
     };
     platter.onpointerdown = e => {
-      if (!this.needleDown || !this.loaded) return;
+      if (!this.grab()) return;
       platter.setPointerCapture(e.pointerId);
-      this.#hand = { angle: angleOf(e), time: e.timeStamp, wasPlaying: player.playing };
-      player.spin(0, true);
+      Object.assign(this.#hand, { angle: angleOf(e), time: e.timeStamp });
     };
     platter.onpointermove = e => {
       const hand = this.#hand;
-      if (!hand) return;
+      if (!hand?.time) return;
       const angle = angleOf(e), moved = ((angle - hand.angle + 540) % 360) - 180, ms = e.timeStamp - hand.time;
       if (ms < 8) return;
       player.spin(Math.max(-8, Math.min(8, moved / TURN / (ms / 1000))), true);
@@ -182,13 +206,7 @@ export class Deck {
       clearTimeout(hand.still);
       hand.still = setTimeout(() => this.#hand && player.spin(0, true), 60);
     };
-    platter.onpointerup = platter.onpointercancel = () => {
-      const hand = this.#hand;
-      if (!hand) return;
-      clearTimeout(hand.still);
-      this.#hand = null;
-      this.press(hand.wasPlaying);
-    };
+    platter.onpointerup = platter.onpointercancel = () => this.letGo();
     platter.onkeydown = e => {
       if (!this.loaded) return;
       if (e.key === "ArrowRight") player.seek(player.at + 3);
