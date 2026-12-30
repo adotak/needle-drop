@@ -85,6 +85,7 @@ class Crate:
                      "error": self.error, "lastDig": self.last_dig}
             if since != self.version:
                 state["albums"] = self.list(self.albums)
+                state["shelves"] = list(dict.fromkeys(s for s in self.shelves.values() if s))
             return state
 
     def list(self, ids):

@@ -98,7 +98,7 @@ body:not(.on) #invite:hover #demo .disc { transform: translateX(48%) rotate(60de
 
 /* A tall panel, as on an upright tablet: the sleeve above the words. */
 @container (max-aspect-ratio: 1/1) {
-  #invite { grid-template-columns: minmax(0, 1fr); align-content: center; } #demo, body:not(.on) #demo { order: -1; width: min(74cqw, 46cqh); }
+  #invite { grid-template-columns: minmax(0, 1fr); align-content: center; } #demo, body:not(.on) #demo { order: -1; width: min(74cqw, 58cqh - 120px); }
 }
 
 /* ---- turntable ---- */
@@ -132,7 +132,7 @@ body:not(.on) #invite:hover #demo .disc { transform: translateX(48%) rotate(60de
 #crate { grid-area: crate; margin: 0 -28px; display: grid; grid-template-columns: auto 1fr; align-items: end; }
 #dividers { display: flex; gap: 4px; padding: 0 0 0 28px; overflow-x: auto; scrollbar-width: none; }
 #dividers button { flex: none; min-height: 40px; padding: 0 16px; border: 0; border-radius: 14px 14px 0 0; background: var(--raised); color: inherit; font: inherit; font-size: 15px; font-weight: 650; cursor: pointer; transition: background var(--quick), translate var(--quick); translate: 0 5px; }
-#dividers button:hover { background: var(--faint); translate: 0 2px; } #dividers [aria-pressed=true] { background: var(--ink); color: var(--ground); translate: 0; }
+#dividers button:not([aria-pressed=true]):hover { background: var(--faint); translate: 0 2px; } #dividers [aria-pressed=true] { background: var(--ink); color: var(--ground); translate: 0; }
 #dividers button:focus-visible { outline-offset: -4px; }
 #lip { margin: 0; padding: 0 28px 9px 18px; font-size: 15px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #shelf { grid-column: 1 / -1; position: relative; height: 146px; --s: 112px; touch-action: pan-y; cursor: grab; overflow: clip; background: var(--ink); }

@@ -423,7 +423,7 @@ function keepFound(id) {
   showAlbums();
 }
 
-let albums = [], version = -1, waitingFor = null, nothingFor = "", note = "", noteEnds = 0;
+let albums = [], headings = [], version = -1, waitingFor = null, nothingFor = "", note = "", noteEnds = 0;
 
 // A short message at the top that goes away by itself.
 function tell(text) {
@@ -438,7 +438,7 @@ async function refresh() {
   try {
     state = await (await fetch(`/api/crate?since=${version}`)).json();
     version = state.version;
-    if (state.albums) { albums = state.albums; showAlbums(); }
+    if (state.albums) { albums = state.albums; headings = state.shelves; showAlbums(); }
     if (waitingFor && state.lastDig?.term === waitingFor.term) dug(state.lastDig.added);
     if (!note) $("count").textContent = state.error || (waitingFor ? `Looking for "${waitingFor.term}"...`
       : state.busy ? `Adding covers, ${albums.length} so far` : "");
@@ -498,8 +498,7 @@ const mixOf = a => { if (!mixed.has(a.id)) mixed.set(a.id, Math.random()); retur
 
 function showAlbums() {
   const term = $("term").value.trim(), mine = albums.filter(a => found[a.id]).sort((a, b) => found[b.id] - found[a.id]);
-  const parts = ["All", ...new Set(albums.map(a => a.shelf).filter(s => s && s !== "Charts")), "Charts"]
-    .filter(name => name !== "Charts" || albums.some(a => a.shelf === name));
+  const parts = ["All", ...[...headings, "Charts"].filter(name => albums.some(a => a.shelf === name))];
   if (mine.length) parts.push("Found");
   if (!parts.includes(part)) part = "All";
   const key = JSON.stringify([parts, part, term && 1, mine.length]);
@@ -599,12 +598,12 @@ $("play").onclick = () => {
 
 // ---------- the start screen ----------
 
-// The sleeve on the panel shows a few albums while nothing is happening.
+// The sleeve on the panel shows some of the charts, which come first, while nothing is happening.
 async function demo() {
   for (let i = 0; !calm && !current; i++) {
     await wait(i ? 3200 : 700);
     if (document.hidden || camera.isLive || !albums.length || current) continue;
-    const url = coverOf(albums[Math.floor(Math.random() * albums.length)].id), next = new Image();
+    const url = coverOf(albums[Math.floor(Math.random() * Math.min(80, albums.length))].id), next = new Image();
     next.src = url;
     try { await next.decode(); } catch { continue; }
     if (current) return;
