@@ -31,7 +31,7 @@ const LAST = turnForPart(1);
 
 export class Deck {
   loaded = false;                   // is there a song under the needle?
-  #turn = REST; #arm = "rest"; #held = REST; #hand = null; #volume = null;
+  #turn = REST; #arm = "rest"; #held = REST; #hand = null; #volume = null; #spin = ""; #armAt = "";
 
   // `press` is called when the person starts or stops the record themselves.
   constructor(player, press) {
@@ -60,6 +60,7 @@ export class Deck {
     if (!fixed) $("speed").oninput();
   }
 
+  get held() { return !!this.#hand; }
   get needleDown() { return this.#arm === "play"; }
 
   lift() { this.#arm = "rest"; }
@@ -75,10 +76,11 @@ export class Deck {
     const { player } = this, part = player.at / player.length;
     // The disc's angle IS the song's position. That's why scratching lines up.
     const spin = `rotate(${player.at * TURN}deg)`;
-    $("record").style.transform = spin;
+    if ((!calm || this.#hand) && spin !== this.#spin) $("record").style.transform = this.#spin = spin;
     const want = { rest: REST, play: turnForPart(part), held: this.#held }[this.#arm];
     this.#turn += (want - this.#turn) * (calm || this.#arm === "held" ? 1 : 0.18);
-    $("armTurn").style.transform = `rotate(${this.#turn.toFixed(3)}deg)`;
+    const arm = `rotate(${this.#turn.toFixed(2)}deg)`;
+    if (arm !== this.#armAt) $("armTurn").style.transform = this.#armAt = arm;
   }
 
   // Presses the song into the record: one spiral, thick where it's loud. The disc turns
@@ -95,8 +97,10 @@ export class Deck {
     ctx.lineWidth = 2;
     for (const edge of [0.965, 0.395]) { ctx.beginPath(); ctx.arc(0, 0, R * edge, 0, 7); ctx.stroke(); }
 
-    const steps = Math.round(length * TURN / 1.5), gap = R * (START - END) / (length * TURN / 360);
+    const steps = Math.round(length * TURN / 3), gap = R * (START - END) / (length * TURN / 360);
     const widest = Math.min(gap * 0.8, R * 0.05);
+    // Pieces that are equally loud are drawn together, which is many times faster.
+    const LEVELS = 12, paths = Array.from({ length: LEVELS }, () => new Path2D());
     let before = null;
     for (let i = 0; i <= steps; i++) {
       const part = i / steps, needle = needleAt(turnForPart(part));
@@ -104,16 +108,18 @@ export class Deck {
       const point = [Math.cos(angle) * needle.radius * R, Math.sin(angle) * needle.radius * R];
       if (before) {
         const v = loud ? loud[Math.min(loud.length - 1, Math.floor(part * loud.length))] : 0.12;
-        ctx.lineWidth = 1.2 + v ** 1.3 * widest;
-        const shade = Math.round(38 + v * 40);
-        ctx.strokeStyle = `rgb(${shade} ${shade - 5} ${shade + 9})`;
-        ctx.beginPath();
-        ctx.moveTo(...before);
-        ctx.lineTo(...point);
-        ctx.stroke();
+        const path = paths[Math.min(LEVELS - 1, Math.floor(v * LEVELS))];
+        path.moveTo(...before);
+        path.lineTo(...point);
       }
       before = point;
     }
+    paths.forEach((path, i) => {
+      const v = (i + 0.5) / LEVELS, shade = Math.round(38 + v * 40);
+      ctx.lineWidth = 1.2 + v ** 1.3 * widest;
+      ctx.strokeStyle = `rgb(${shade} ${shade - 5} ${shade + 9})`;
+      ctx.stroke(path);
+    });
   }
 
   // ---- records in motion ----

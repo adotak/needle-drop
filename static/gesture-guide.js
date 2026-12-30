@@ -7,19 +7,25 @@ const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 // null is a finger folded into the palm.
 const OPEN = [[14, 9], [22, 5], [30, 7], [38, 13]], AWAY = [5, 27], IN = [27, 33], NONE = [null, null, null, null];
 const SIDEWAYS = "M2 45H15M2 45l3.5-3M2 45l3.5 3M46 45H33M46 45l-3.5-3M46 45l-3.5 3";
-const HANDS = [
-  { poses: ["palm", "flat"], does: "Change song", how: "Swipe an open hand", tips: OPEN, thumb: AWAY, extra: SIDEWAYS },
-  { poses: ["thumbUp"], does: "Play", how: "Thumbs up", side: true },
-  { poses: ["thumbDown"], does: "Stop", how: "Thumbs down", side: true, turn: "scale(1 -1)" },
-  { poses: ["point"], does: "Volume", how: "One finger up, move up or down", tips: [[16, 4], null, null, null], thumb: IN, extra: "M43 6V20M43 6l-3.5 4M43 6l3.500 4M43 20l-3.500-4M43 20l3.500-4" },
-  { poses: ["left", "right"], does: "Skip 10 seconds", how: "Point left or right", tips: [[16, 4], null, null, null], thumb: IN, turn: "rotate(90)" },
-  { poses: ["peace"], does: "Surprise album", how: "Hold up two fingers", tips: [[13, 6], [28, 5], null, null], thumb: IN },
-  { poses: [], does: "Change album", how: "Swipe two fingers", tips: [[13, 6], [28, 5], null, null], thumb: IN, extra: SIDEWAYS },
-  { poses: ["pinch"], does: "Scratch or wind", how: "Pinch and move sideways", tips: [[10, 16], [22, 5], [30, 7], [38, 13]], thumb: [9, 19] },
-  { poses: ["fist"], does: "Muffle", how: "Make a fist", tips: NONE, thumb: IN },
-  { poses: ["horns"], does: "Play again", how: "Rock horns", tips: [[14, 6], null, null, [37, 8]], thumb: IN },
-  { poses: ["shaka"], does: "Show or hide player", how: "Thumb and little finger out", tips: [null, null, null, [42, 15]], thumb: [3, 24] },
-];
+const HANDS = {
+  Music: [
+    { poses: ["palm"], does: "Change song", how: "Swipe an open hand", tips: OPEN, thumb: AWAY, extra: SIDEWAYS },
+    { poses: ["thumbUp"], does: "Play", how: "Thumbs up", side: true },
+    { poses: ["thumbDown"], does: "Stop", how: "Thumbs down", side: true, turn: "scale(1 -1)" },
+    { poses: ["point"], does: "Volume", how: "One finger up, move up or down", tips: [[16, 4], null, null, null], thumb: IN, extra: "M43 6V20M43 6l-3.5 4M43 6l3.5 4M43 20l-3.5-4M43 20l3.5-4" },
+    { poses: ["left", "right"], does: "Skip 10 seconds", how: "Point left or right", tips: [[16, 4], null, null, null], thumb: IN, turn: "rotate(90)" },
+    { poses: ["horns"], does: "Play again", how: "Rock horns", tips: [[14, 6], null, null, [37, 8]], thumb: IN },
+    { poses: ["pinch"], does: "Scratch", how: "Pinch and move sideways", tips: [[10, 16], [22, 5], [30, 7], [38, 13]], thumb: [9, 19] },
+    { poses: ["fist"], does: "Muffle", how: "Make a fist", tips: NONE, thumb: IN },
+  ],
+  Albums: [
+    { poses: [], does: "Change album", how: "Swipe two fingers", tips: [[13, 6], [28, 5], null, null], thumb: IN, extra: SIDEWAYS },
+    { poses: ["peace"], does: "Surprise album", how: "Hold two fingers still", tips: [[13, 6], [28, 5], null, null], thumb: IN },
+  ],
+  Player: [
+    { poses: ["shaka"], does: "Show or hide it", how: "Thumb and little finger out", tips: [null, null, null, [42, 15]], thumb: [3, 24] },
+  ],
+};
 
 function drawHand({ tips, thumb, extra, side, turn = "" }) {
   if (side) return `<svg viewBox="0 0 48 48" aria-hidden="true"><g transform="translate(24 24) ${turn} translate(-24 -24)">
@@ -35,15 +41,21 @@ function drawHand({ tips, thumb, extra, side, turn = "" }) {
     ${extra ? `<path class="extra" d="${extra}"/>` : ""}</svg>`;
 }
 
-const items = HANDS.map(hand => {
-  const li = document.createElement("li"), text = document.createElement("div"), how = document.createElement("small");
-  li.innerHTML = drawHand(hand);
-  how.textContent = hand.how;
-  text.append(hand.does, how);
-  li.append(text);
-  $("hands").append(li);
-  return [hand.poses, li];
-});
+const items = [];
+for (const [group, hands] of Object.entries(HANDS)) {
+  const title = document.createElement("h3"), list = document.createElement("ul");
+  title.textContent = group;
+  for (const hand of hands) {
+    const li = document.createElement("li"), text = document.createElement("div"), how = document.createElement("small");
+    li.innerHTML = drawHand(hand);
+    how.textContent = hand.how;
+    text.append(hand.does, how);
+    li.append(text);
+    list.append(li);
+    items.push([hand.poses, li]);
+  }
+  $("hands").append(title, list);
+}
 
 $("gestures").onclick = () => $("guide").showModal();
 $("guideClose").onclick = () => $("guide").close();
@@ -75,3 +87,5 @@ export function cue(text, { from = 0, live = false, art = null } = {}) {
   gone = setTimeout(() => { el.hidden = true; }, live ? 600 : 1200);
   if (fresh && !reduced) el.animate([{ transform: `translateX(${from * 50}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 200, easing: "ease-out" });
 }
+
+showState("off");

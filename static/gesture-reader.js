@@ -36,8 +36,8 @@ export function poseOf(p) {
     if (Math.abs(x) > 1.4 * Math.abs(y)) return x > 0 ? "right" : "left";
     return y < 0 ? "point" : "other";
   }
+  if (little && out === 1 && thumb && p[0][1] - p[9][1] > 0.2 * far(p[0], p[9])) return "shaka";
   if (!upright) return "other";             // hands hanging down
-  if (little && out === 1 && thumb) return "shaka";
   if (index && little && !middle && !ring) return "horns";
   if (index && middle && !ring && !little) return "peace";
   return out === 0 ? "fist" : "other";
@@ -47,6 +47,7 @@ const SETTLE = 110;                         // ms a shape must last before we be
 // Shapes that do something once, after being held still for this many ms.
 const HOLD = { thumbUp: 450, thumbDown: 450, peace: 900, horns: 600, shaka: 600 };
 const HELD = { thumbUp: "play", thumbDown: "stop", peace: "surprise", horns: "encore", shaka: "bar" };
+const START = { pinch: 150, point: 80, fist: 300 };   // ms held still before these begin
 const REPEAT = 650;                         // ms between skips while pointing sideways
 
 export class GestureReader {
@@ -63,19 +64,19 @@ export class GestureReader {
     this.progress = 0;                      // 0..1, how far a held gesture has got
     this.#maybe = null;
     this.#trail = [];
+    this.#armed = false;                    // a new hand has to rest before it can swipe
     this.#spent = false;
     this.#end();
   }
 
   #maybe; #since = 0; #trail = []; #seen = 0; #stillSince = 0; #spent = false;
-  #quietUntil = 0; #armed = true; #active = null; #last = null; #speed = 0; #skipped = 0;
+  #quietUntil = 0; #armed = true; #active = null; #last = null; #speed = 0; #skipped = 0; #fall = 0; #rested = 0;
 
   // Call for every frame. `points` is null when no hand is in view.
   update(points, now) {
     if (!points) {
       // The tracker loses fast hands for a frame or two. Only a longer gap counts as gone.
       if (this.pose && now - this.#seen > 220) this.reset();
-      this.#armed ||= now - this.#seen > 220 && now > this.#quietUntil;
       this.progress = 0;
       return;
     }
@@ -91,8 +92,10 @@ export class GestureReader {
       this.#stillSince = now;
     }
 
-    this.#trail.push({ x, y, now, hand: raw === "palm" || raw === "flat" ? "song" : raw === "peace" ? "album" : null });
+    this.#trail.push({ x, y, now, hand: raw === "palm" ? "song" : raw === "peace" ? "album" : null });
     this.#trail = this.#trail.filter(t => now - t.now < 420);
+    const start = this.#trail.find(t => now - t.now < 250);
+    if (far([start.x, start.y], [x, y]) > 0.3 * size) this.#stillSince = now;
     this.#swipe(now, x, y, size);
     this.#hold(now, x, y, size);
     this.#continuous(points, size, sinceLast, now);
@@ -101,17 +104,21 @@ export class GestureReader {
   // An open hand moving fast sideways changes the song, two fingers change the album.
   #swipe(now, x, y, size) {
     const trail = this.#trail, recent = trail.filter(t => now - t.now < 200);
+    const still = recent.length > 1 && now - recent[0].now > 100 && far([recent[0].x, recent[0].y], [x, y]) < 0.3 * size;
+    if (still) this.#rested = now;
     // After a swipe the hand comes back. Wait for it to rest, or that counts as one too.
     if (!this.#armed) {
-      const still = recent.length > 1 && now - recent[0].now > 100 && far([recent[0].x, 0], [x, 0]) < 0.3 * size;
       if (now > this.#quietUntil && still) { this.#armed = true; this.#trail = trail.slice(-1); }
       return;
     }
+    if (now - this.#rested > 450) return;   // waving about, not a swipe from rest
     const kind = ["song", "album"].find(k => trail.filter(t => t.hand === k).length >= trail.length * 0.6);
     if (!kind) return;
+    const jump = Math.max(...trail.map((t, i) => i ? Math.abs(t.x - trail[i - 1].x) : 0));
     for (const from of trail) {
       const dx = x - from.x, dy = y - from.y;
-      if (Math.abs(dx) < 1.5 * size || Math.abs(dy) > 0.55 * Math.abs(dx)) continue;
+      if (Math.abs(dx) < 1.8 * size || Math.abs(dy) > 0.55 * Math.abs(dx)) continue;
+      if (jump > 0.75 * Math.abs(dx)) continue;   // the tracker went over to the other hand
       this.#armed = false;
       this.#quietUntil = now + 850;
       this.#spent = true;                   // the hand that swiped shouldn't also hold something
@@ -123,9 +130,8 @@ export class GestureReader {
   // A shape held still until its ring fills up.
   #hold(now, x, y, size) {
     this.progress = 0;
-    const time = HOLD[this.pose], start = this.#trail.find(t => now - t.now < 250);
+    const time = HOLD[this.pose];
     if (!time || this.#spent || !this.#armed) return;
-    if (start && far([start.x, start.y], [x, y]) > 0.3 * size) this.#stillSince = now;
     this.progress = Math.min(1, (now - this.#stillSince) / time);
     if (this.progress < 1) return;
     this.#spent = true;
@@ -136,13 +142,14 @@ export class GestureReader {
   // Shapes that do something for as long as you make them.
   #continuous(points, size, ms, now) {
     const { pose } = this;
-    if ((pose === "left" || pose === "right") && now - this.#stillSince > 120 && now - this.#skipped > REPEAT) {
+    if ((pose === "left" || pose === "right") && now - this.#stillSince > 300 && now - this.#skipped > REPEAT) {
       this.#skipped = now;
       this.on.skip(pose === "right" ? 1 : -1);
     }
     if (pose !== "pinch" && pose !== "point" && pose !== "fist") return;
     const spot = pose === "pinch" ? [(points[4][0] + points[8][0]) / 2, (points[4][1] + points[8][1]) / 2] : palmCentre(points);
     if (this.#active !== pose) {
+      if (now - this.#stillSince < START[pose]) return;
       this.#active = pose;
       this.#last = spot;
       this.#speed = 0;
@@ -152,7 +159,11 @@ export class GestureReader {
     }
     const dx = (spot[0] - this.#last[0]) / size, dy = (spot[1] - this.#last[1]) / size;
     this.#last = spot;
-    if (pose === "point" && Math.abs(dy) > 0.004) this.on.volume(-dy * 0.32);
+    if (pose === "point") {
+      const change = Math.abs(dy) > 0.004 ? -dy * 0.32 : 0;
+      this.#fall = this.#stillSince === now ? this.#fall + change : 0;     // since the hand last rested
+      if (change) this.on.volume(change);
+    }
     if (pose === "pinch") {
       // Three palms a second is normal speed. Below a tremble, the record is held still.
       this.#speed += (dx / (ms / 1000) / 3 - this.#speed) * 0.55;
@@ -163,6 +174,9 @@ export class GestureReader {
   #end() {
     if (this.#active === "fist") this.on.muffle(false);
     if (this.#active === "pinch") this.on.scratch(null);
+    // Dropping your arm afterwards isn't turning it down, so undo that last bit.
+    if (this.#active === "point" && this.#fall < -0.05) this.on.volume(-this.#fall);
+    this.#fall = 0;
     this.#active = null;
   }
 }

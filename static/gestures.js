@@ -1,37 +1,39 @@
-// Loads the hand tracker and feeds what it sees to the GestureReader.
+// Runs the hand tracker (hand-worker.js) and feeds what it sees to the GestureReader.
 
 import { GestureReader } from "/static/gesture-reader.js";
 
-// Google's MediaPipe Hands. The browser downloads it once (about 13 MB) and keeps it.
 const HANDS = "https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/";
-const TOO_SLOW = 220;               // ms for one look, above which the page would stutter
+const TOO_SLOW = 130;               // ms for one look, above which gestures can't be told apart
+const WIDE = 480;                   // the tracker shrinks pictures anyway, so send a small one
 
 const wait = ms => new Promise(done => setTimeout(done, ms));
-let tracker = null;
+let worker = null, answered = null;
 
-function load() {
-  tracker ??= (async () => {
-    await new Promise((done, fail) => {
-      const script = document.createElement("script");
-      script.src = HANDS + "hands.js";
-      script.crossOrigin = "anonymous";
-      script.onload = done;
-      script.onerror = () => fail(new Error("Couldn't download the hand tracker"));
-      document.head.append(script);
-    });
-    const hands = new window.Hands({ locateFile: file => HANDS + file });
-    hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.5 });
-    await hands.initialize();
-    return hands;
-  })();
-  tracker.catch(() => { tracker = null; });     // so that it can be tried again
-  return tracker;
+// Sends the worker something and waits for what it says.
+function ask(message, give = []) {
+  return new Promise((done, fail) => {
+    answered = answer => answer.failed ? fail(Object.assign(new Error(answer.failed), answer)) : done(answer);
+    worker.postMessage(message, give);
+  });
+}
+
+function stopWorker() {
+  worker?.terminate();
+  worker = null;
+}
+
+async function startWorker() {
+  if (worker) return worker.postMessage({ forget: true });
+  worker = new Worker("/static/hand-worker.js");
+  worker.onmessage = ({ data }) => answered?.(data);
+  worker.onerror = e => answered?.({ failed: e.message });
+  await ask({ from: HANDS });
 }
 
 export class Gestures {
   points = null;                    // the hand on screen right now, 0..1 of the picture
   state = "off";                    // off, loading, on, slow or failed
-  #run = 0;
+  #run = 0; #light = false; #turn = Promise.resolve();
 
   // onState is called when `state` changes. blocked() is true while hands should be ignored.
   constructor(on, onState, blocked) {
@@ -49,40 +51,49 @@ export class Gestures {
     if (this.state !== "off") this.#set("off");
   }
 
-  async start(video, mirrored) {
-    const mine = ++this.#run, over = () => mine !== this.#run;
+  start(video, mirrored) {
+    const mine = ++this.#run;
     this.#set("loading");
-    let hands;
-    try { hands = await load(); } catch (e) {
+    // One at a time: an older run may still be waiting for its last answer.
+    this.#turn = this.#turn.then(() => this.#follow(video, mirrored, () => mine !== this.#run)).catch(e => {
       console.error(e);
-      if (!over()) this.#set("failed");
-      return;
-    }
-    hands.reset();
-    let hand = null;
-    hands.onResults(r => { hand = r.multiHandLandmarks?.[0] ?? null; });
+      stopWorker();                 // a broken one stays broken, so the next start makes a new one
+      this.#light = false;
+      if (mine !== this.#run) return;
+      if (e.again) return this.start(video, mirrored);
+      this.stop();
+      this.#set("failed");
+    });
+  }
 
+  async #follow(video, mirrored, over) {
+    if (over()) return;
+    await startWorker();
     const times = [];
     while (!over()) {
-      if (document.hidden || video.readyState < 2) { await wait(200); continue; }
-      const before = performance.now();
-      try { await hands.send({ image: video }); } catch (e) {
-        console.error(e);
-        if (!over()) { this.stop(); this.#set("failed"); }
-        return;
+      if (document.hidden || video.readyState < 2) {
+        if (this.points || this.reader.pose) { this.points = null; this.reader.reset(); }   // let go of everything
+        await wait(200);
+        continue;
       }
+      const wide = video.videoWidth / video.videoHeight;
+      const image = await createImageBitmap(video, { resizeWidth: WIDE, resizeHeight: Math.round(WIDE / wide) });
+      const seen = performance.now(), { hand, took } = await ask({ image }, [image]);
       if (over()) return;
-      const now = performance.now(), took = now - before;
       if (this.state === "loading") this.#set("on");
       else if (times.push(took) === 6) {        // the very first look is always slow
         times.sort((a, b) => a - b);
-        if (times[3] > TOO_SLOW) { this.stop(); return this.#set("slow"); }
+        if (times[3] > TOO_SLOW) {
+          if (this.#light) { this.stop(); return this.#set("slow"); }
+          this.#light = true;                   // try again with the smaller, less exact model
+          times.length = 0;
+          worker.postMessage({ lighter: true });
+          continue;
+        }
       }
-
       // On a laptop you face the camera, so the picture is shown as a mirror.
-      this.points = hand?.map(p => [mirrored ? 1 - p.x : p.x, p.y]) ?? null;
-      const wide = video.videoWidth / video.videoHeight;
-      this.reader.update(this.points && !this.blocked() ? this.points.map(([x, y]) => [x * wide, y]) : null, now);
+      this.points = hand?.map(([x, y]) => [mirrored ? 1 - x : x, y]) ?? null;
+      this.reader.update(this.points && !this.blocked() ? this.points.map(([x, y]) => [x * wide, y]) : null, seen);
       await wait(Math.max(4, 33 - took));
     }
   }

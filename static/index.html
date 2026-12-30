@@ -10,6 +10,22 @@
 </script>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='16' fill='%231d1440'/><circle cx='16' cy='16' r='6' fill='%23e2382e'/><circle cx='16' cy='16' r='1.5' fill='%23fff'/></svg>">
 <link rel="stylesheet" href="/static/style.css">
+<link rel="preload" href="/static/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="modulepreload" href="/static/app.js">
+<link rel="modulepreload" href="/static/bar.js">
+<link rel="modulepreload" href="/static/camera.js">
+<link rel="modulepreload" href="/static/colors.js">
+<link rel="modulepreload" href="/static/deck.js">
+<link rel="modulepreload" href="/static/eyes.js">
+<link rel="modulepreload" href="/static/game.js">
+<link rel="modulepreload" href="/static/gesture-guide.js">
+<link rel="modulepreload" href="/static/gesture-reader.js">
+<link rel="modulepreload" href="/static/gestures.js">
+<link rel="modulepreload" href="/static/player.js">
+<link rel="modulepreload" href="/static/shelf.js">
+<link rel="modulepreload" href="/static/spotify.js">
+<link rel="modulepreload" href="/static/title.js">
+<link rel="modulepreload" href="/static/util.js">
 </head>
 <body>
 <svg hidden>
@@ -19,12 +35,17 @@
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 5v14L9 12zM5 5h2.5v14H5z"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 6h16v2.200H4zM4 11h16v2.200H4zM4 16h10v2.200H4z"/></symbol>
   <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4.500v-15L8 9zM15.500 8.500a5 5 0 0 1 0 7M17.800 6a8.500 8.500 0 0 1 0 12" fill-rule="evenodd"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24"><path class="line" d="M4 7h3c4 0 6 10 10 10h3M4 17h3c1.500 0 2.700-1.400 3.800-3.200M13.200 10.200C14.300 8.400 15.500 7 17 7h3M17.500 4.500L20 7l-2.500 2.500M17.500 14.500L20 17l-2.500 2.500"/></symbol>
+  <symbol id="i-again" viewBox="0 0 24 24"><path class="line" d="M5 11V9.500A2.500 2.500 0 0 1 7.500 7H19M16.500 4.500L19 7l-2.500 2.500M19 13v1.500a2.500 2.500 0 0 1-2.500 2.500H5M7.500 14.500L5 17l2.500 2.500"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path class="line" d="M6 9.500l6 6 6-6"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path class="line" d="M6.500 6.500l11 11M17.500 6.500l-11 11"/></symbol>
   <symbol id="i-out" viewBox="0 0 24 24"><path class="line" d="M9.500 5H5.500v13.500H19V14.500M13 5h6v6M19 5l-8.500 8.500"/></symbol>
   <symbol id="i-dice" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M6.500 4h11A2.500 2.500 0 0 1 20 6.500v11a2.500 2.500 0 0 1-2.500 2.500h-11A2.500 2.500 0 0 1 4 17.500v-11A2.500 2.500 0 0 1 6.500 4zM8.500 7a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3zM12 10.500a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3zM15.500 14a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3z"/></symbol>
+  <symbol id="i-guess" viewBox="0 0 24 24"><path class="line" d="M7 4h10a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM9.600 9.600a2.400 2.400 0 1 1 3.600 2.100c-.8.500-1.200.9-1.200 1.800"/><circle cx="12" cy="16.400" r="1.300"/></symbol>
   <symbol id="i-hand" viewBox="0 0 24 24"><path class="line" d="M7.500 12.500V6.800M10.700 11V4.500M14 11V5.200M17.200 12.500V8M7.500 12.500l-2.300-2.200M7.500 12.500v2.500c0 3 2 5 4.800 5s4.900-2 4.900-5v-2.500"/></symbol>
 </svg>
+
+<div id="wash" aria-hidden="true"></div>
 
 <header>
   <strong>Needle Drop</strong>
@@ -34,6 +55,7 @@
     <button class="icon" type="button" id="surprise" aria-label="Surprise me" title="Surprise me"><svg><use href="#i-dice"/></svg></button>
   </form>
   <p id="count" role="status"></p>
+  <button id="play" class="plain" aria-label="Guess the cover" title="Guess the cover"><svg><use href="#i-guess"/></svg><span>Guess the cover</span></button>
   <button id="full" class="switch" aria-pressed="false"><i></i>Full songs</button>
 </header>
 
@@ -52,10 +74,12 @@
 
     <div id="invite">
       <div>
-        <h1>Hold up an album. Hear&nbsp;it.</h1>
+        <h1 id="name" dir="auto">Hold up an album. Hear&nbsp;it.</h1>
+        <p id="by">Show a cover to your camera, or pick one from the crate.</p>
         <div class="row">
+          <button id="retry" class="key" hidden>Try again</button>
           <button id="open" class="key">Open the camera</button>
-          <label class="key quiet" for="file">Use a photo</label>
+          <input type="file" id="file" accept="image/*"><label class="key quiet" for="file">Use a photo</label>
         </div>
       </div>
       <div id="demo" aria-hidden="true"><div class="disc"></div><div id="card"></div></div>
@@ -70,40 +94,45 @@
   </section>
 
   <section id="deck" aria-label="Turntable">
-    <div id="bed">
-      <div id="platter" tabindex="0" role="slider" aria-label="Song position. Click to stop or start, drag to scratch."
-           aria-valuemin="0" aria-valuemax="30" aria-valuenow="0">
-        <div id="record" hidden><canvas id="groove" width="960" height="960"></canvas><div id="label"></div></div>
-        <div id="light"></div>
-      </div>
-      <svg id="arm" viewBox="0 0 100 100" aria-hidden="true">
-        <g id="armTurn">
-          <path d="M91 16 L91 56 L79 74" class="tube"/>
-          <path d="M81.4 72.8 L77.4 80 L73.8 77.6 L78.2 70.800 Z" class="shell"/>
-          <circle id="grip" cx="78" cy="75.5" r="8"/>
-        </g>
-        <circle cx="91" cy="16" r="4.400" class="pivot"/>
-      </svg>
+    <div id="platter" tabindex="0" role="slider" aria-label="Song position. Click to stop or start, drag to scratch."
+         aria-valuemin="0" aria-valuemax="30" aria-valuenow="0">
+      <div id="record" hidden><canvas id="groove" width="800" height="800"></canvas><div id="label"></div></div>
+      <div id="light"></div>
     </div>
-    <h2 id="name"></h2>
-    <p id="by"></p>
+    <div id="eyes" aria-hidden="true">
+      <div><b></b><i class="top"></i><i class="low"></i></div>
+      <div><b></b><i class="top"></i><i class="low"></i></div>
+    </div>
+    <svg id="arm" viewBox="0 0 100 100" aria-hidden="true">
+      <g id="armTurn">
+        <path d="M91 16 L91 56 L79 74" class="tube"/>
+        <rect x="87.6" y="3.500" width="6.800" height="7.500" rx="1.600" class="pivot"/>
+        <path d="M91 10V18" class="tube"/>
+        <path d="M82.4 71.6 L78.6 80.600 Q77.600 82.200 75.900 81.200 L73.500 79.700 Q72.300 78.700 73.200 77.300 L78.600 69.100 Z" class="shell"/>
+        <circle id="grip" cx="78" cy="75.5" r="8"/>
+      </g>
+      <circle cx="91" cy="16" r="4.400" class="pivot"/>
+    </svg>
   </section>
 
   <section id="crate" aria-label="Crate">
-    <div id="shelf" tabindex="0" role="listbox" aria-label="Albums. Use the arrow keys to flick through and Enter to play."></div>
+    <div id="dividers" role="group" aria-label="Parts of the crate"></div>
     <p id="lip"></p>
+    <div id="shelf" tabindex="0" role="listbox" aria-label="Albums. Use the arrow keys to flick through and Enter to play."></div>
   </section>
 </main>
 
-<section id="bar" aria-label="Player" hidden>
+<section id="bar" aria-label="Player" class="idle">
   <div id="slide" title="Slide sideways to change the song">
-    <div id="now"><img id="art" alt=""><div><b id="song"></b><span id="who"></span></div></div>
+    <div id="now"><img id="art" alt=""><div><b id="song">Nothing playing yet</b><span id="who">Pick an album to start</span></div></div>
   </div>
   <div id="middle">
     <div class="row">
+      <button class="icon" id="order" aria-label="Shuffle" title="Shuffle" aria-pressed="true"><svg><use href="#i-shuffle"/></svg></button>
       <button class="icon" id="previous" aria-label="Previous song" title="Previous song"><svg><use href="#i-back"/></svg></button>
       <button class="icon" id="power" aria-label="Play" title="Play" disabled><svg><use href="#i-play"/></svg></button>
       <button class="icon" id="another" aria-label="Next song" title="Next song"><svg><use href="#i-next"/></svg></button>
+      <button class="icon" id="again" aria-label="Repeat this song" title="Repeat this song" aria-pressed="false"><svg><use href="#i-again"/></svg></button>
     </div>
     <div id="line"><time id="gone">0:00</time><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Song position"><time id="whole">0:30</time></div>
   </div>
@@ -117,16 +146,26 @@
 </section>
 <button id="untuck" aria-label="Show the player" title="Show the player" hidden><img alt=""></button>
 
-<section id="sheet" aria-label="Songs" hidden>
+<section id="sheet" aria-labelledby="sheetTitle" hidden>
+  <h2 id="sheetTitle" dir="auto"></h2>
   <ol id="songs"></ol>
   <button id="disconnect" class="plain" hidden>Disconnect Spotify</button>
 </section>
 
+<dialog id="game" aria-labelledby="gameTitle">
+  <div class="row"><h2 id="gameTitle">Guess the cover</h2><p id="gameScore"></p>
+    <button id="gameQuit" class="icon" aria-label="Close" title="Close"><svg><use href="#i-close"/></svg></button></div>
+  <div id="gameDisc" aria-hidden="true"><div class="disc"></div></div>
+  <p id="gameText" role="status"></p>
+  <div id="covers"></div>
+  <div class="row"><button id="gameNext" class="key" hidden>Next song</button><button id="gameAlbum" class="key quiet" hidden>Play this album</button></div>
+</dialog>
+
 <dialog id="guide" aria-labelledby="guideTitle">
   <div class="row"><h2 id="guideTitle">Hand gestures</h2>
-    <button id="gestureSwitch" class="switch" aria-pressed="false"><i></i><span></span></button>
+    <button id="gestureSwitch" class="switch" aria-label="Hand gestures" aria-pressed="false"><i></i><span></span></button>
     <button id="guideClose" class="icon" aria-label="Close" title="Close"><svg><use href="#i-close"/></svg></button></div>
-  <ul id="hands"></ul>
+  <div id="hands"></div>
   <p>Put the cover down first, and keep your whole hand in the picture.</p>
 </dialog>
 
@@ -149,7 +188,6 @@
   <button class="plain" type="button" id="later">Not now</button>
 </dialog>
 
-<input type="file" id="file" accept="image/*">
 <script type="module" src="/static/app.js"></script>
 </body>
 </html>

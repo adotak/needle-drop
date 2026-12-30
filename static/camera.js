@@ -1,17 +1,18 @@
 // The camera (or a photo): looks for a cover, and draws on top of the picture.
 
 import { palmCentre, palmSize } from "/static/gesture-reader.js";
+import { $, online, still as calm, wait } from "/static/util.js";
 
-const $ = id => document.getElementById(id);
-const wait = ms => new Promise(done => setTimeout(done, ms));
-const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const stage = $("stage"), video = $("video"), photo = $("photo"), sleeve = $("sleeve"), slot = $("slot");
-const online = location.protocol === "https:" && !location.port;      // on a web host, not your own computer
 const dead = online ? "The site isn't answering. Check your internet connection."
   : "The app has stopped answering. Is it still running in your terminal?";
 const me = Math.random().toString(36).slice(2);     // so the server can tell people apart
 
 const hint = text => { if ($("hint").textContent !== text) $("hint").textContent = text; };
+
+// The size of the panel, kept up to date here so that drawing never has to measure the page.
+let W = 1, H = 1;
+new ResizeObserver(() => { W = stage.clientWidth; H = stage.clientHeight; }).observe(stage);
 
 export class Camera {
   #picture = null;          // the <video> or <img> being looked at
@@ -21,7 +22,9 @@ export class Camera {
   mirrored = false;         // you face a laptop's camera, so it's shown as a mirror
   #dots = []; #lockedAt = 0; #turn = 0;
   #focus = null;            // where you clicked, 0..1 of the picture
-  #glove = document.createElement("canvas"); #shot = document.createElement("canvas");
+  #reading = false; #canRead = !online; #readAt = 0; #patience = 4000;
+  #glove = document.createElement("canvas"); #shots = [0, 1, 2].map(() => document.createElement("canvas"));
+  #box = null; #tiny = null; #before = null; #comparedAt = 0; #movedAt = 0; #colors = null; #inked = false;
 
   // onAlbum(id) is called when a cover is found. playing() says which album is on.
   // onChange() is called when the camera opens or closes.
@@ -29,6 +32,7 @@ export class Camera {
     this.onAlbum = onAlbum;
     this.onChange = onChange;
     this.playing = playing;
+    for (const event of ["scroll", "resize"]) addEventListener(event, () => { this.#box = null; }, { passive: true });
     $("close").onclick = () => this.close();
     $("focus").onclick = () => this.#lookAt(null);
     video.onclick = e => {
@@ -74,7 +78,11 @@ export class Camera {
       const [found] = await Promise.all([this.#look(), wait(calm ? 0 : 600)]);
       if (this.#picture !== photo) return;
       this.#pop(found);
-      if (!found.id) return hint("That album isn't in the crate. Search for the artist at the top to add it, then try again.");
+      if (!found.id) {
+        if (await this.#read(photo)) return;
+        if (this.#picture === photo) hint("Couldn't tell which album that is. Search for it at the top instead.");
+        return;
+      }
       hint("");
       this.#aim(found.quad);
       this.onAlbum(found.id);
@@ -106,8 +114,8 @@ export class Camera {
     return box(0.5, 0.5, [1, 0.62, 0.42][turn % 3]);
   }
 
-  async #look(known) {
-    const [w, h] = this.#size(), shot = this.#shot, part = this.#part();
+  async #look(known, which = 0) {
+    const [w, h] = this.#size(), shot = this.#shots[which], part = this.#part();
     const scale = Math.min(1, 640 / Math.max(w * part.size, h * part.size));
     shot.width = Math.round(w * part.size * scale);
     shot.height = Math.round(h * part.size * scale);
@@ -124,6 +132,8 @@ export class Camera {
     if (point && !this.isLive) return;
     this.#focus = point;
     this.#turn = 0;
+    this.#patience = 4000;
+    this.#movedAt = performance.now();      // look again, even if nothing moved
     $("focus").hidden = !point;
     const track = video.srcObject?.getVideoTracks()[0], can = track?.getCapabilities?.() ?? {};
     const modes = can.focusMode ?? [], want = point ? ["single-shot", "continuous"] : ["continuous"];
@@ -133,43 +143,112 @@ export class Camera {
     if (Object.keys(set).length) track.applyConstraints({ advanced: [set] }).catch(() => {});
   }
 
+  // Returns true if it found the album. Runs beside the normal looking, which goes on.
+  async #read(picture) {
+    if (this.#reading || !this.#canRead) return false;
+    this.#reading = true;
+    if (picture === photo) hint("Reading the cover...");
+    const stream = video.srcObject, over = () => this.#picture !== picture || video.srcObject !== stream;
+    const [w, h] = this.#size(), size = picture === photo ? 1 : this.#focus ? 0.55 : 0.85;
+    const at = v => Math.max(0, Math.min(1 - size, v - size / 2));
+    const part = this.#focus ? { x: at(this.#focus[0]), y: at(this.#focus[1]) } : { x: (1 - size) / 2, y: (1 - size) / 2 };
+    try {
+      const shot = document.createElement("canvas"), scale = Math.min(1, 1280 / Math.max(w * size, h * size));
+      shot.width = Math.round(w * size * scale);
+      shot.height = Math.round(h * size * scale);
+      shot.getContext("2d").drawImage(picture, w * part.x, h * part.y, w * size, h * size, 0, 0, shot.width, shot.height);
+      const body = await new Promise(done => shot.toBlob(done, "image/jpeg", 0.9));
+      const answer = await fetch("/api/discover", { method: "POST", body });
+      if (answer.status === 501) {
+        this.#canRead = false;
+        return false;
+      }
+      if (!answer.ok || over()) return false;
+      const found = await answer.json();
+      // Nothing to read in this room? Then ask less and less often.
+      this.#patience = found.words.length ? 4000 : Math.min(30000, this.#patience * 2);
+      if (!found.id || this.#goal) return false;
+      hint("");
+      this.#aim(found.quad.map(([x, y]) => [part.x + x * size, part.y + y * size]));
+      if (found.id !== this.playing()) this.onAlbum(found.id, found.album);
+      return true;
+    } catch (e) {
+      console.error(e);
+      return false;
+    } finally {
+      this.#reading = false;
+      this.#readAt = performance.now();
+    }
+  }
+
+  // Keeps looking until the camera closes. A web host is far away, so there several looks
+  // are on their way at once, each at another part of the picture.
   async #watch() {
     const stream = video.srcObject, over = () => video.srcObject !== stream;
-    let candidate = null, lost = 0, since = performance.now();
-    while (!over()) {
-      let found;
-      try {
-        found = await this.#look(candidate);
-      } catch {
-        if (over()) return;
-        hint(dead);
-        await wait(1500);
-        continue;
-      }
-      if (over()) return;
-      this.#pop(found);
-
-      if (found.id) {
-        lost = 0;
-        since = performance.now();
-        // One lucky frame isn't enough unless it's a very strong match.
-        const sure = found.id === candidate || found.inliers >= 20;
-        candidate = found.id;
-        if (sure) {
-          this.#aim(found.quad);
-          if (found.id !== this.playing()) this.onAlbum(found.id);
+    const seen = { candidate: null, lost: 0, since: performance.now(), latest: 0 };
+    let sent = 0;
+    const looker = async n => {
+      await wait(n * 110);
+      while (!over()) {
+        const quiet = this.playing() && !this.#goal;        // music's on and there's no cover in view
+        // Nothing moved since the last looks found nothing? Then another look won't either.
+        if (document.hidden || (n && (quiet || this.#goal)) || (!this.#goal && this.#motionless())) {
+          await wait(200);
+          continue;
         }
-      } else if (++lost > 2) {
-        candidate = null;
-        this.#aim(null);
+        const number = ++sent;
+        let found = null;
+        try { found = await this.#look(seen.candidate, n); } catch (e) { console.warn(e); }
+        if (over()) return;
+        if (!found) { hint(dead); await wait(1500); continue; }
+        if (number > seen.latest) { seen.latest = number; this.#judge(found, seen); }
+        else if (found.id) this.#judge(found, seen);        // late, but it saw something
+        await wait(quiet && !found.id ? (online ? 450 : 160) : 15);
       }
-      if (this.playing()) hint("");
-      else if (!found.id && performance.now() - since > 6000)
-        hint("No match yet. Hold it closer, tilt away glare, or click on it here.");
-      else hint("Hold an album cover up to the camera.");
-      // Look less often while music plays, to leave the computer time to follow your hands.
-      await wait(found.id ? 15 : this.playing() ? 160 : 20);
+    };
+    for (let n = 0; n < (online ? 3 : 1); n++) looker(n);
+  }
+
+  #judge(found, seen) {
+    this.#pop(found);
+    if (found.id) {
+      seen.lost = 0;
+      seen.since = performance.now();
+      // One lucky frame isn't enough unless it's a very strong match.
+      const sure = found.id === seen.candidate || found.inliers >= 20;
+      seen.candidate = found.id;
+      if (sure) {
+        this.#aim(found.quad);
+        if (found.id !== this.playing()) this.onAlbum(found.id);
+      }
+    } else if (++seen.lost > 2 && performance.now() - seen.since > 600) {
+      seen.candidate = null;
+      this.#aim(null);
     }
+    // An album we don't know? Read what it says and look it up.
+    const now = performance.now(), waiting = now - Math.max(seen.since, this.#readAt);
+    if (!found.id && (this.#focus ? waiting > 1200 : !this.playing() && waiting > this.#patience)) this.#read(video);
+
+    if (this.#reading && this.#canRead) hint("Reading the cover...");
+    else if (this.playing()) hint("");
+    else if (!found.id && now - seen.since > 6000)
+      hint("No match yet. Hold it closer, tilt away glare, or click on it here.");
+    else hint("Hold an album cover up to the camera.");
+  }
+
+  // True once the picture has been the same for two seconds.
+  #motionless() {
+    const now = performance.now(), W = 24, H = 14, ctx = this.#tiny ??= Object.assign(document.createElement("canvas"), { width: W, height: H })
+      .getContext("2d", { willReadFrequently: true });
+    if (now - this.#comparedAt > 150) {
+      this.#comparedAt = now;
+      ctx.drawImage(video, 0, 0, W, H);
+      const { data } = ctx.getImageData(0, 0, W, H), before = this.#before;
+      let most = before ? 0 : 255;
+      for (let i = 1; before && i < data.length; i += 4) most = Math.max(most, Math.abs(data[i] - before[i]));
+      if (most > 14) { this.#before = data; this.#movedAt = now; }
+    }
+    return now - this.#movedAt > 2000;
   }
 
   #show(what) {
@@ -177,6 +256,7 @@ export class Camera {
     video.hidden = what !== video;
     photo.hidden = what !== photo;
     $("invite").hidden = !!what;
+    const from = document.activeElement;
     $("tools").hidden = !what;
     $("gestures").hidden = what !== video;
     video.classList.toggle("mirrored", this.mirrored);
@@ -188,6 +268,8 @@ export class Camera {
     this.#aim(null);
     sleeve.classList.remove("pull");
     sleeve.hidden = !what;
+    if (from?.id === "open" || from?.id === "file") $("close").focus();
+    if (from?.id === "close") $("open").focus();
     this.onChange();
   }
 
@@ -206,13 +288,13 @@ export class Camera {
   // Where a 0..1 point of the picture lands on screen (object-fit: cover or contain).
   #onStage([x, y]) {
     if (this.mirrored) x = 1 - x;
-    const [w, h] = this.#size(), W = stage.clientWidth, H = stage.clientHeight;
+    const [w, h] = this.#size();
     const scale = (this.#picture === video ? Math.max : Math.min)(W / w, H / h);
     return [(x - 0.5) * w * scale + W / 2, (y - 0.5) * h * scale + H / 2];
   }
 
   #onPicture([x, y]) {
-    const [w, h] = this.#size(), W = stage.clientWidth, H = stage.clientHeight, scale = Math.max(W / w, H / h);
+    const [w, h] = this.#size(), scale = Math.max(W / w, H / h);
     const px = (x - W / 2) / (w * scale) + 0.5;
     return [this.mirrored ? 1 - px : px, (y - H / 2) / (h * scale) + 0.5];
   }
@@ -228,7 +310,6 @@ export class Camera {
   // album's art (an <img>, or null) and how far the record has turned, in degrees.
   draw(now, hand) {
     if (!this.#picture) return;
-    const W = stage.clientWidth, H = stage.clientHeight;
     if (this.#goal) {
       const next = this.#goal.map(q => this.#onStage(q));
       // Glide between answers from the server, so the frame doesn't twitch.
@@ -241,15 +322,20 @@ export class Camera {
       $("focus").style.top = `${y}px`;
     }
 
-    const canvas = $("ink"), ratio = Math.min(2, devicePixelRatio), ctx = canvas.getContext("2d");
+    this.#dots = this.#dots.filter(d => now - d.born < 600);
+    const busy = this.#dots.length || (hand?.points && !this.hasCover);
+    if (!busy) this.#hand = null;
+    if (!busy && !this.#inked) return;
+    this.#inked = !!busy;
+    const canvas = $("ink"), ratio = Math.min(1.5, devicePixelRatio), ctx = canvas.getContext("2d");
     if (canvas.width !== Math.round(W * ratio) || canvas.height !== Math.round(H * ratio)) {
       canvas.width = Math.round(W * ratio);
       canvas.height = Math.round(H * ratio);
     }
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    const color = name => getComputedStyle(document.documentElement).getPropertyValue(name);
-    this.#dots = this.#dots.filter(d => now - d.born < 600);
+    this.#colors ??= Object.fromEntries(["--accent", "--ground"].map(name => [name, getComputedStyle(document.documentElement).getPropertyValue(name)]));
+    const color = name => this.#colors[name];
     ctx.fillStyle = color("--accent");
     for (const { spot, born } of this.#dots) {
       const t = Math.max(0, (now - born) / 600), [x, y] = this.#onStage(spot);
@@ -272,8 +358,11 @@ export class Camera {
 
     // The shape is drawn on its own canvas first, then filled with the cover.
     const box = Math.ceil(size * 4.6), glove = this.#glove, g = glove.getContext("2d");
-    glove.width = glove.height = Math.min(1400, box * ratio);
+    if (glove.width !== 640) glove.width = glove.height = 640;
     const zoom = glove.width / box;
+    g.globalCompositeOperation = "source-over";
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, 640, 640);
     g.setTransform(zoom, 0, 0, zoom, (box / 2 - x) * zoom, (box / 2 - y) * zoom);
     g.lineCap = g.lineJoin = "round";
     const shape = extra => {
@@ -334,13 +423,29 @@ export class Camera {
     ctx.restore();
   }
 
+  // The page has new colours.
+  recolor() { this.#colors = null; }
+
+  // From 0..1 of the picture, as shown, to a spot on the page.
+  toPage([x, y]) {
+    const box = this.#box ??= stage.getBoundingClientRect(), at = this.#onStage([this.mirrored ? 1 - x : x, y]);
+    return [at[0] + box.left, at[1] + box.top];
+  }
+
+  // The middle of the cover in view, on screen. Null without one.
+  get spot() {
+    if (!this.#corners) return null;
+    const box = this.#box ??= stage.getBoundingClientRect();
+    return [0, 1].map(k => this.#corners.reduce((sum, c) => sum + c[k], 0) / 4 + (k ? box.top : box.left));
+  }
+
   // Slides a record out of the cover in view. Returns where it ended up on screen.
   async pullRecord(art) {
     if (calm || !this.#goal) return null;
     this.draw(performance.now(), null);
     const middle = this.#corners.reduce((sum, c) => sum + c[0], 0) / 4;
     // The side with more room. In a mirror, the cover's left is on the right.
-    slot.className = (middle > stage.clientWidth / 2) !== this.mirrored ? "left" : "";
+    slot.className = (middle > W / 2) !== this.mirrored ? "left" : "";
     sleeve.style.setProperty("--art", art);
     sleeve.classList.remove("pull");
     sleeve.offsetWidth;             // let the browser see the start before the end

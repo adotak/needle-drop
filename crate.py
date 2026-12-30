@@ -27,6 +27,7 @@ from recognizer import Recognizer, describe_cover
 API = "https://itunes.apple.com"
 CHART = "https://rss.applemarketingtools.com/api/v2/{country}/music/most-played/100/albums.json"
 PAUSE = 3.5     # seconds between background requests
+MOST_ALBUMS = 40    # from one search
 
 
 def fetch(url, timeout=20):
@@ -58,7 +59,7 @@ class Crate:
         self.error = None
         self.last_dig = None
         self._busy = 0
-        self._looks = []            # (artist, tiny fingerprint) to spot repeated covers
+        self._looks = []            # (artist, tiny fingerprint, album id) to spot repeated covers
         self._lock = threading.RLock()
         self._looking = threading.Lock()    # the next two are only used on a host
         self._missing = {}                  # album id -> when we last looked it up
@@ -69,8 +70,9 @@ class Crate:
             (self.writable / name).mkdir(parents=True, exist_ok=True)
         self._load()
 
-        self._add_job(1, "chart", "chart:" + country)
-        for artist in starters:
+        self._add_job(1, "chart", country)
+        self.shelves = {_plain(artist): shelf for artist, shelf in starters}
+        for artist, _ in starters:
             self._add_job(2, "artist", artist)
         if not hosted:
             threading.Thread(target=self._work, daemon=True).start()
@@ -87,12 +89,29 @@ class Crate:
 
     def list(self, ids):
         """What the page needs to know about these albums."""
-        return [{k: self.albums[i][k] for k in ("id", "title", "artist", "year", "colors")}
-                for i in ids]
+        return [{**{k: self.albums[i][k] for k in ("id", "title", "artist", "year", "colors")},
+                 "shelf": self._shelf(self.albums[i])} for i in ids]
+
+    def _shelf(self, album):
+        """Which part of the crate it stands in: a heading from starter_artists.txt, or Charts."""
+        for name in _names(album["artist"]):
+            if name in self.shelves:
+                return self.shelves[name]
+        return "Charts" if album.get("chart") else None
 
     def dig(self, term):
         """The person asked for an artist or album. It goes to the front of the queue."""
         self._add_job(0, "dig", term)
+
+    def search(self, term, **extra):
+        """
+        Albums in Apple's catalogue, whether we have them or not. Most results are singles,
+        so this asks for as many as Apple gives and leaves those out.
+        """
+        params = {"term": term, "media": "music", "entity": "album", "country": self.country,
+                  "limit": 200, **extra}
+        found = self._parse(json.loads(fetch(f"{API}/search?" + urllib.parse.urlencode(params)))["results"])
+        return [a for a in found if not a["title"].endswith("- Single")][:MOST_ALBUMS]
 
     def dig_now(self, term):
         """The same, but wait for it. Returns the ids it found, and how many are new."""
@@ -152,7 +171,7 @@ class Crate:
     # ---- filling the crate, in the background ----
 
     def _add_job(self, priority, kind, term):
-        if kind != "dig" and term in self.done:
+        if kind != "dig" and f"{kind}:{term}" in self.done:
             return
         with self._lock:
             self._busy += 1
@@ -175,7 +194,7 @@ class Crate:
             if kind == "dig":
                 self.last_dig = {"term": term, "added": added}
             else:
-                self.done.add(term)
+                self.done.add(f"{kind}:{term}")
         except urllib.error.HTTPError as e:
             retry = e.code in (403, 429) and kind != "chart"
             self.error = ("Apple's catalogue is limiting requests. Trying again in a minute."
@@ -197,18 +216,14 @@ class Crate:
     def _find(self, kind, term):
         if kind == "chart":
             feed = json.loads(fetch(CHART.format(country=self.country)))["feed"]["results"]
-            return [{"id": r["id"], "title": r["name"], "artist": r["artistName"],
+            return [{"chart": True, "id": r["id"], "title": r["name"], "artist": r["artistName"],
                      "year": (r.get("releaseDate") or "")[:4], "art": r["artworkUrl100"],
                      "link": r.get("url")} for r in feed]
 
-        params = {"term": term, "media": "music", "entity": "album", "country": self.country,
-                  "limit": 40 if kind == "dig" else 25}
-        if kind == "artist":
-            params["attribute"] = "artistTerm"
-        found = self._parse(json.loads(fetch(f"{API}/search?" + urllib.parse.urlencode(params)))["results"])
-        if kind == "artist":        # skip tribute and karaoke acts
-            found = [a for a in found if _plain(a["artist"]).startswith(_plain(term))]
-        return found
+        if kind == "dig":
+            return self.search(term)
+        # Skip tribute and karaoke acts, and others whose name only starts the same.
+        return [a for a in self.search(term, attribute="artistTerm") if _plain(term) in _names(a["artist"])]
 
     @staticmethod
     def _parse(results):
@@ -220,31 +235,40 @@ class Crate:
 
     def _add_albums(self, found):
         fresh = {a["id"]: a for a in found
-                 if a["id"].isdigit() and a["id"] not in self.albums
-                 and not a["title"].endswith("- Single")}
+                 if a["id"].isdigit() and a["id"] not in self.albums}
         with ThreadPoolExecutor(8) as pool:
             return sum(pool.map(self._add_album, fresh.values()))
 
     def _add_album(self, album, again=False):
+        fetched = self.fetch_cover(album)
+        return bool(fetched) and self.keep(*fetched, again=again) == album["id"]
+
+    def fetch_cover(self, album):
+        """Return (album, file, picture, what the recogniser needs), or None."""
+        album = dict(album)
         try:
             # Apple serves any size: swap the small one in the address for a big one.
             url = re.sub(r"/\d+x\d+bb", "/600x600bb", album.pop("art"))
             data = fetch(url)
             image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
             if image is None:
-                return False
+                return None
+            return album, data, image, describe_cover(image)
         except Exception as e:
             print(f"[crate] no cover for {album['title']!r}: {e!r}")
-            return False
+            return None
+
+    def keep(self, album, data, image, cover, again=False):
+        """Put an album in the crate. Returns its id, or that of one with the same cover."""
         look = _fingerprint(image)
-        points, packed, small = describe_cover(image)
+        points, packed, small = cover
         album["colors"] = palette(image)
         with self._lock:
             # Deluxe editions often reuse the cover. Two identical covers can't be told apart.
-            for artist, other in self._looks:
+            for artist, other, album_id in self._looks:
                 if not again and artist == album["artist"] and np.count_nonzero(look != other) <= 5:
-                    return False
-            self._looks.append((album["artist"], look))
+                    return album_id
+            self._looks.append((album["artist"], look, album["id"]))
         (self.writable / "covers" / f"{album['id']}.jpg").write_bytes(data)
         if not self.hosted:
             np.savez(self.folder / "spots" / f"{album['id']}.npz", points=points, packed=packed,
@@ -253,7 +277,7 @@ class Crate:
         with self._lock:
             self.albums[album["id"]] = album
             self.version += 1
-        return True
+        return album["id"]
 
     # ---- remembering it between runs ----
 
@@ -284,7 +308,7 @@ class Crate:
         for n, i in enumerate(pack["ids"].tolist()):
             part = slice(ends[n] - pack["counts"][n], ends[n])
             self.albums[i] = albums[i]
-            self._looks.append((albums[i]["artist"], looks[n]))
+            self._looks.append((albums[i]["artist"], looks[n], i))
             self.recognizer.add(i, points[part], packed[part], small[n])
 
     def _load(self):
@@ -300,7 +324,7 @@ class Crate:
                 spots = np.load(self.folder / "spots" / f"{album['id']}.npz")
                 points, packed, small = spots["points"], spots["packed"], spots["small"]
                 image = cv2.imread(str(self.cover_path(album["id"])))
-                self._looks.append((album["artist"], _fingerprint(image)))
+                self._looks.append((album["artist"], _fingerprint(image), album["id"]))
             except Exception:
                 continue            # a file is missing or cut short: leave the album out
             self.albums[album["id"]] = album
@@ -316,6 +340,11 @@ class Crate:
             temp = self.folder / "crate.json.tmp"
             temp.write_text(text, "utf-8")
             os.replace(temp, self.folder / "crate.json")
+
+
+def _names(artist):
+    """"PARTYNEXTDOOR & Drake" is by both, and "Tyler, The Creator" is one name."""
+    return [_plain(n) for n in (artist, *re.split(r",|&| x | feat\.? | with | and ", artist, flags=re.I))]
 
 
 def _plain(name):

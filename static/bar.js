@@ -17,43 +17,58 @@ export class Bar {
     $("tuck").onclick = $("untuck").onclick = () => this.toggle();
     $("list").onclick = () => this.#sheet($("sheet").hidden);
     addEventListener("pointerdown", e => { if (!e.target.closest("#sheet, #list")) this.#sheet(false); });
-    addEventListener("keydown", e => { if (e.key === "Escape") this.#sheet(false); });
+    addEventListener("keydown", e => { if (e.key === "Escape" && !$("sheet").hidden) { this.#sheet(false); $("list").focus(); } });
 
     $("seek").oninput = () => { this.#seeking = true; fill($("seek")); $("gone").textContent = clock($("seek").value / 1000 * this.length); };
     $("seek").onchange = () => { this.#seeking = false; on.seek($("seek").value / 1000); };
     for (const id of ["speed", "volume"]) { $(id).addEventListener("input", () => fill($(id))); fill($(id)); }
+    fill($("seek"));
     this.#sliding();
+    this.#layout();
   }
 
   length = 30;
 
   toggle() {
-    if (!this.#has) return;
     this.#open = !this.#open;
     try { localStorage.setItem("bar", this.#open ? "shown" : "hidden"); } catch {}
     this.#layout(true);
   }
   get open() { return this.#open; }
 
+  // Nothing to play any more, for example when an album didn't load.
+  clear() {
+    this.#has = false;
+    this.#shown = "";
+    $("song").textContent = "Nothing playing yet";
+    $("who").textContent = "Pick an album to start";
+    this.#layout();
+  }
+
   #layout(moved) {
-    $("bar").hidden = !this.#has || !this.#open;
-    $("untuck").hidden = !this.#has || this.#open;
-    document.body.classList.toggle("barred", this.#has && this.#open);
+    const had = document.activeElement;
+    $("bar").hidden = !this.#open;
+    $("bar").classList.toggle("idle", !this.#has);
+    $("untuck").hidden = this.#open;
+    document.body.classList.toggle("unbarred", !this.#open);
     if (!this.#open) this.#sheet(false);
     $("bar").classList.toggle("come", !!moved);
+    // The button that was pressed is gone now, so carry on from the one that replaced it.
+    if (had?.id === "tuck") $("untuck").focus();
+    if (had?.id === "untuck") $("tuck").focus();
   }
 
   #sheet(open) {
     $("sheet").hidden = !open;
     $("list").setAttribute("aria-expanded", open);
-    if (open) $("songs").querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
+    if (open) ($("songs").querySelector("[aria-current]") ?? $("songs").querySelector("button"))?.focus();
   }
 
   show({ title, artist, art }) {
     $("song").textContent = title;
     $("who").textContent = artist;
     if (this.#shown !== art) $("art").src = $("untuck").firstElementChild.src = this.#shown = art;
-    if (!this.#has) { this.#has = true; this.#layout(true); }
+    if (!this.#has) { this.#has = true; this.#layout(); }
   }
 
   playing(on) { $("untuck").classList.toggle("on", on); }
@@ -82,7 +97,7 @@ export class Bar {
   #sliding() {
     const slide = $("slide"), now = $("now");
     let start = null, dx = 0;
-    slide.onpointerdown = e => { if (e.button) return; start = e.clientX; dx = 0; slide.setPointerCapture(e.pointerId); };
+    slide.onpointerdown = e => { if (e.button || !this.#has) return; start = e.clientX; dx = 0; slide.setPointerCapture(e.pointerId); };
     slide.onpointermove = e => {
       if (start === null) return;
       dx = e.clientX - start;

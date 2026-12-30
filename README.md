@@ -1,6 +1,6 @@
 # Needle Drop
 
-Hold an album cover up to your camera. A record slides out of it, lands on the turntable, and a random song from that album plays.
+Hold an album cover up to your camera. A record slides out of it, lands on the turntable, and a random song from that album plays. The whole page takes its colours from the cover, and the record player keeps an eye on you.
 
 ![The camera has recognised a cover and a song from it is playing](docs/screenshot.png)
 
@@ -83,11 +83,14 @@ With the camera open and the cover out of the way, your hand puts on the album's
 
 The hand button on the camera shows this list, lights up the gesture you're making, and turns gestures on or off. They pause while a cover is in view.
 
-Your hand is followed in the browser itself, so no video is sent anywhere for gestures. It's done with Google's [MediaPipe Hands](https://www.npmjs.com/package/@mediapipe/hands), which the browser downloads once (about 13 MB). MediaPipe gives 21 points on the hand, and `static/gesture-reader.js` turns those into gestures with plain geometry: a finger is out if its tip is further from the wrist than its middle joint. That's a good file to read, or to add a gesture of your own to.
+Your hand is followed in the browser itself (in a worker, so the page stays smooth), so no video is sent anywhere for gestures. It's done with Google's [MediaPipe Hands](https://www.npmjs.com/package/@mediapipe/hands), which the browser downloads once (about 13 MB). MediaPipe gives 21 points on the hand, and `static/gesture-reader.js` turns those into gestures with plain geometry: a finger is out if its tip is further from the wrist than its middle joint. That's a good file to read, or to add a gesture of your own to.
 
 ## Things to play with
 
-- **The player.** Slide the song sideways to change it, or use the buttons. The arrow on the right hides the player, and the round button brings it back.
+- **The dividers.** Girls, Desi, Bands, Rap and soul, Charts, and Found, which holds the albums you've shown to the camera. The headings and artists come from `starter_artists.txt`, so you can add your own.
+- **Guess the cover.** A song plays, and you pick the album it's from. How many in a row can you get?
+- **The eyes.** They follow your pointer, your hand and the cover in view, move to the music, and fall asleep when nothing happens. They don't like being poked.
+- **The player.** Slide the song sideways to change it, or use the buttons. There's shuffle and repeat too. The arrow on the right hides the player, and the round button brings it back.
 - **The record.** Click it to stop or start. Drag it to scratch, backwards too.
 - **The needle.** Pick up the end of the tonearm and drop it anywhere in the song, or beside the record to stop.
 - **The covers at the bottom.** Click one to play it, or drag it onto the turntable.
@@ -99,7 +102,7 @@ If your system is set to reduce motion, the animations are switched off.
 
 ## What it can recognise
 
-Only the albums in the row of covers at the bottom. It starts with Apple's top 100 albums and the artists in `starter_artists.txt`. To add more, search for an artist or album, or edit that file.
+Only the albums in the row of covers at the bottom. It starts with Apple's top 100 albums and about 70 artists from `starter_artists.txt`, up to 40 albums each. To add more, search for an artist or album, or edit that file.
 
 If a cover isn't found:
 
@@ -107,6 +110,8 @@ If a cover isn't found:
 - hold it closer
 - tilt it so no light reflects off it
 - check that you can find it in the search
+
+On your own computer it can also look up covers that aren't there yet, by reading the words on them. That needs two more packages: `pip install rapidocr onnxruntime`.
 
 Nearly blank covers, like the Beatles' White Album, have too little detail to recognise.
 
@@ -130,13 +135,18 @@ The scratching works because the disc's angle *is* the song's position. `scratch
 | `app.py` | Web server |
 | `recognizer.py` | Finds a cover in a frame |
 | `crate.py` | Gets albums, covers and songs, and picks page colours from a cover |
+| `reader.py` | Reads the words on an unknown cover and looks it up (optional) |
+| `build.py` | Loads the covers while a web host builds the site |
 | `static/app.js` | What's playing, page colours, and the glue between the rest |
 | `static/camera.js` | Camera, photo, and what's drawn on top of them |
 | `static/deck.js` | Record, tonearm, scratching and faders |
 | `static/bar.js` | The player at the bottom |
 | `static/shelf.js` | The row of covers |
-| `static/colors.js` | Calm page colours from a cover |
-| `static/gestures.js` | Runs the hand tracker |
+| `static/colors.js` | Page colours from a cover |
+| `static/eyes.js` | The record player's eyes |
+| `static/game.js` | Guess the cover |
+| `static/gestures.js` | Feeds the camera to the hand tracker |
+| `static/hand-worker.js` | The hand tracker, beside the page |
 | `static/gesture-reader.js` | Turns hand points into gestures |
 | `static/gesture-guide.js` | The list of gestures, and the words that confirm one |
 | `static/title.js` | Sizes the album title |
@@ -147,7 +157,7 @@ The scratching works because the disc's angle *is* the song's position. `scratch
 
 - Change `MIN_INLIERS` in `recognizer.py` and see when it starts inventing matches.
 - Swap SIFT for ORB. It's faster, but how much does it miss?
-- Add a fallback that asks a vision model about covers that aren't in the crate.
+- Give the eyes a new mood in `static/eyes.js`.
 
 ## Tests
 

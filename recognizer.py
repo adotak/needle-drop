@@ -112,20 +112,20 @@ class Recognizer:
             self._covers[album_id] = (points, packed, small)
             self._stale = True
 
+    def matches(self, image, cover):
+        """Is this one cover (from describe_cover) in the picture? Same answer as look()."""
+        gray, points, desc, nothing = _prepare(image)
+        if len(points) < 8:
+            return nothing
+        return self._compare(cover, points, desc, gray, MIN_INLIERS) or nothing
+
     def look(self, image, hint=None, who=""):
         """
         `who` keeps apart people who are looking at the same time.
         Return {"id", "inliers", "quad", "spots"}. With no match, id is None and only
         spots is filled in. Corners and spots are 0..1 of the frame.
         """
-        h, w = image.shape[:2]
-        scale = FRAME_SIZE / max(h, w)
-        if scale < 1:
-            image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-        points, desc = describe(gray, FRAME_SPOTS, favour_middle=True)
-        size = gray.shape[1::-1]
-        nothing = {"id": None, "spots": (points[:60] / size).round(4).tolist()}
+        gray, points, desc, nothing = _prepare(image)
         if len(points) < 8:
             return nothing
 
@@ -162,6 +162,12 @@ class Recognizer:
                 if found["inliers"] >= 40:
                     break               # no need to look at the others
         return best
+
+    def warm(self):
+        """Do the preparation for new covers now, and not during the next look."""
+        with self._lock:
+            if self._stale:
+                self._refresh()
 
     # ---- the two stages ----
 
@@ -217,7 +223,11 @@ class Recognizer:
         return {ids[i]: float(votes[i]) for i in top if votes[i] > 0}
 
     def _check(self, album_id, points, desc, gray, need):
-        cover_points, packed, small = self._covers[album_id]
+        found = self._compare(self._covers[album_id], points, desc, gray, need)
+        return found and {**found, "id": album_id}
+
+    def _compare(self, cover, points, desc, gray, need):
+        cover_points, packed, small = cover
         if len(cover_points) < 8:
             return None
         cover_desc = unpack(packed)
@@ -243,8 +253,19 @@ class Recognizer:
         quad = _corners(H, gray.shape)
         if quad is None or _likeness(H, gray, small) < MIN_LIKENESS:
             return None
-        return {"id": album_id, "inliers": inliers, "quad": quad,
+        return {"inliers": inliers, "quad": quad,
                 "spots": (points[agreeing[:80]] / gray.shape[1::-1]).round(4).tolist()}
+
+
+def _prepare(image):
+    """Shrink a frame, find its spots, and make the answer for "nothing found"."""
+    h, w = image.shape[:2]
+    scale = FRAME_SIZE / max(h, w)
+    if scale < 1:
+        image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    points, desc = describe(gray, FRAME_SPOTS, favour_middle=True)
+    return gray, points, desc, {"id": None, "spots": (points[:60] / gray.shape[1::-1]).round(4).tolist()}
 
 
 def _likeness(H, gray, small):

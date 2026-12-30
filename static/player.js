@@ -28,6 +28,11 @@ export class Player extends EventTarget {
     this.wall.frequency.value = 20000;
     this.node.connect(this.wall);
     this.wall.connect(this.out);
+    this.ear = this.audio.createAnalyser();         // so that the page can move to the music
+    this.ear.fftSize = 1024;
+    this.ear.smoothingTimeConstant = 0.55;
+    this.heard = new Uint8Array(this.ear.frequencyBinCount);
+    this.wall.connect(this.ear);
     this.out.connect(this.audio.destination);
     this.node.port.onmessage = ({ data }) => {
       if (data.ended) this.dispatchEvent(new Event("ended"));
@@ -54,6 +59,22 @@ export class Player extends EventTarget {
     this.length = song.duration;
     this.at = 0;
     this.node.port.postMessage({ load: channels }, channels.map(c => c.buffer));
+  }
+
+  // How loud each of `count` groups of notes is right now, low to high, 0..1.
+  bands(count) {
+    if (!this.ear || !this.playing) return null;
+    this.ear.getByteFrequencyData(this.heard);
+    const out = this.levels ??= new Float32Array(count), peak = this.peaks ??= new Float32Array(count).fill(90);
+    for (let i = 0; i < count; i++) {
+      const from = Math.floor(1.6 ** i), to = Math.max(from + 1, Math.floor(1.6 ** (i + 1)));
+      let top = 0;
+      for (let k = from; k < to && k < this.heard.length; k++) top = Math.max(top, this.heard[k]);
+      // Measured against how loud it usually gets, so quiet songs move too.
+      peak[i] = Math.max(60, top, peak[i] * 0.998);
+      out[i] = Math.max(0, top / peak[i] * 2.2 - 1.2);
+    }
+    return out;
   }
 
   play() { this.playing = true; this.spin(this.rate); this.#hiss(0.05, 0.4); }

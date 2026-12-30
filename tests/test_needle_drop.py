@@ -78,7 +78,7 @@ def test_crate_fills_skips_repeats_and_remembers(tmp_path, monkeypatch):
 
     monkeypatch.setattr(crate_module, "fetch", fake_apple)
     monkeypatch.setattr(crate_module, "PAUSE", 0)
-    crate = Crate(tmp_path, starters=["A.B. Band"])
+    crate = Crate(tmp_path, starters=[("A.B. Band", "Bands")])
     for _ in range(100):
         if not crate.snapshot()["busy"]:
             break
@@ -87,5 +87,5 @@ def test_crate_fills_skips_repeats_and_remembers(tmp_path, monkeypatch):
     assert "Second" in titles and len(titles) == 2 and "Loose - Single" not in titles
 
     time.sleep(0.2)
-    again = Crate(tmp_path, starters=["A.B. Band"])
+    again = Crate(tmp_path, starters=[("A.B. Band", "Bands")])
     assert set(again.albums) == set(crate.albums) and len(again.recognizer) == 2

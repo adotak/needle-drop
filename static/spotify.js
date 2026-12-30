@@ -25,7 +25,7 @@ export class Spotify extends EventTarget {
   #keys = read(localStorage, SAVED);          // { id, refresh, access, until }
   #ready = null; #sdk = null; #device = null;
   #base = 0; #since = 0; #speed = 0; #scrubbing = false; #expect = null; #track = null;
-  #volume = 0.7; #quiet = false; #asked = 0; #latest = null;
+  #volume = 0.7; #quiet = false; #asked = 0; #latest = null; #order = null; #away = false; #album = null; #check = 0;
 
   get connected() { return !!this.#keys?.refresh; }
   get clientId() { return this.#keys?.id ?? ""; }
@@ -83,10 +83,16 @@ export class Spotify extends EventTarget {
 
   #refreshing = null;
   async #token() {
+    // Another tab may have refreshed already, which cancels the key this tab still holds.
+    const newest = () => { const saved = read(localStorage, SAVED); if (this.#keys?.refresh && saved?.refresh) this.#keys = saved; };
+    newest();
+    if (!this.connected) throw new Error("Your Spotify login has run out. Connect again.");
     if (Date.now() > this.#keys.until) {
-      // Two refreshes at once could cancel each other out, so share one.
-      this.#refreshing ??= this.#getKeys(this.#keys.id, { grant_type: "refresh_token", refresh_token: this.#keys.refresh })
-        .finally(() => { this.#refreshing = null; });
+      // Two refreshes at once could cancel each other out, so share one, also between tabs.
+      this.#refreshing ??= navigator.locks.request("spotify-keys", async () => {
+        newest();
+        if (Date.now() > this.#keys.until) await this.#getKeys(this.#keys.id, { grant_type: "refresh_token", refresh_token: this.#keys.refresh });
+      }).finally(() => { this.#refreshing = null; });
       await this.#refreshing;
     }
     return this.#keys.access;
@@ -95,13 +101,21 @@ export class Spotify extends EventTarget {
   logout() {
     this.stop();
     this.#sdk?.disconnect();
-    this.#sdk = this.#ready = this.#device = this.#keys = null;
+    this.#sdk = this.#ready = this.#device = null;
+    this.#keys = { id: this.clientId };       // so that connecting again only takes a click
+    this.dispatchEvent(new Event("playing"));
     try { localStorage.removeItem(SAVED); } catch {}
   }
 
   async #call(path, options = {}) {
     const url = path.startsWith("https:") ? path : API + path;
-    const answer = await fetch(url, { ...options, headers: { Authorization: `Bearer ${await this.#token()}` } });
+    const ask = async () => fetch(url, { ...options, headers: { Authorization: `Bearer ${await this.#token()}` } });
+    let answer = await ask();
+    if (answer.status === 401) {        // the key was withdrawn early: get a new one, once
+      this.#keys.until = 0;
+      try { localStorage.setItem(SAVED, JSON.stringify(this.#keys)); } catch {}
+      answer = await ask();
+    }
     if (answer.ok) return answer.status === 204 ? null : answer.json().catch(() => null);
     const said = (await answer.json().catch(() => null))?.error;
     const error = new Error(answer.status === 429 ? "Spotify is limiting requests. Wait a minute, then try again."
@@ -130,14 +144,17 @@ export class Spotify extends EventTarget {
       document.head.append(script);
     });
     const sdk = this.#sdk = new window.Spotify.Player({
-      name: "Needle Drop", volume: this.#volume,
+      name: "Needle Drop", volume: this.#volume, enableMediaSession: true,
       getOAuthToken: give => this.#token().then(give, e => this.#trouble(e.message)),
     });
     sdk.activateElement();
+    // Its reports can stop coming after hours of playing, so ask now and then as well.
+    clearInterval(this.#check);
+    this.#check = setInterval(() => { if (this.playing && this.#sdk === sdk) sdk.getCurrentState().then(s => this.#heard(s)).catch(() => {}); }, 5000);
     await new Promise((done, fail) => {
       const no = text => () => { fail(new Error(text)); this.#trouble(text); };
       sdk.addListener("ready", ({ device_id }) => { this.#device = device_id; done(); });
-      sdk.addListener("not_ready", () => { this.#device = null; });
+      sdk.addListener("not_ready", () => { this.#device = this.#order = null; });
       sdk.addListener("initialization_error", no("This browser can't play Spotify. Try Chrome or Edge."));
       sdk.addListener("authentication_error", no("Spotify didn't accept the login. Disconnect, then connect again."));
       sdk.addListener("account_error", no("Spotify says this account doesn't have Premium."));
@@ -152,13 +169,21 @@ export class Spotify extends EventTarget {
   #trouble(text) { this.dispatchEvent(new CustomEvent("trouble", { detail: text })); }
 
   #heard(state) {
-    if (!state || this.#scrubbing) return;      // null: playing moved to another device
+    if (!state) {                               // playing moved to another device
+      if (this.#expect || !this.playing) return;
+      this.#away = true;
+      this.#setClock(this.at, 0);
+      this.playing = false;
+      return this.dispatchEvent(new Event("playing"));
+    }
+    if (this.#scrubbing) return;
     const track = state.track_window.current_track;
     if (!track) return;
     // Right after we ask for a song, Spotify still talks about the old one.
     if (this.#expect && track.uri !== this.#expect.uri && plain(track.name) !== plain(this.#expect.title) && performance.now() - this.#asked < 4000) return;
     const changed = !this.#expect && this.#track && track.uri !== this.#track;
     this.#expect = null;
+    this.#away = false;
     this.#track = track.uri;
     if (state.duration) this.length = state.duration / 1000;
     this.#setClock(state.position / 1000, state.paused ? 0 : 1);
@@ -179,11 +204,17 @@ export class Spotify extends EventTarget {
       const theirs = album.artists.map(a => plain(a.name)), ours = plain(artist), a = plain(album.name), b = plain(title);
       if (!theirs.some(t => t && (t === ours || ours.includes(t) || t.includes(ours)))) return 0;
       if (a !== b && !(Math.min(a.length, b.length) > 3 && (a.startsWith(b) || b.startsWith(a)))) return 0;
-      return (a === b ? 10 : 4) + (album.name.toLowerCase() === title.toLowerCase() ? 3 : 0) + (album.album_type === "single" ? 0 : 2);
+      // Tell "1989" from "1989 (Taylor's Version)": how many of all the words do they share?
+      const words = t => new Set(t.toLowerCase().match(/[\p{L}\p{N}]+/gu)), mine = words(title), its = words(album.name);
+      const shared = [...mine].filter(w => its.has(w)).length / new Set([...mine, ...its]).size;
+      return (a === b ? 10 : 4) + shared * 5 + (album.album_type === "single" ? 0 : 2);
     };
     const best = found.map(album => [score(album), album]).sort((a, b) => b[0] - a[0])[0];
     if (!best?.[0]) return null;
-    const album = await this.#call(`/albums/${best[1].id}`), songs = album.tracks.items;
+    // With a market, Spotify says which songs can be played in the account's country.
+    const album = await this.#call(`/albums/${best[1].id}?market=from_token`)
+      .catch(e => { if (e.status !== 400) throw e; return this.#call(`/albums/${best[1].id}`); });
+    const songs = album.tracks.items;
     for (let next = album.tracks.next; next;) {
       const page = await this.#call(next);
       songs.push(...page.items);
@@ -199,22 +230,43 @@ export class Spotify extends EventTarget {
 
   // ---------- the same controls as Player ----------
 
-  async start(song, album) {
+  async start(song, album, shuffle, repeat) {
     this.#expect = this.#latest = song;
+    this.#album = album;
     this.#asked = performance.now();
     this.#scrubbing = false;
     this.length = song.length;
     this.#setClock(0, 0);
-    const ask = () => this.#call(`/me/player/play?device_id=${this.#device}`, {
-      method: "PUT", body: JSON.stringify({ context_uri: album.uri, offset: { uri: song.uri }, position_ms: 0 }),
-    });
-    try { await ask(); } catch (e) {
+    try { await this.#ask(song.uri, 0); } catch (e) {
       if (e.status !== 404) throw e;            // 404: Spotify hasn't noticed our player yet
       await wait(1200);
-      await ask();
+      if (this.#latest !== song) return;        // another song was picked meanwhile
+      await this.#ask(song.uri, 0);
     }
+    this.setOrder(shuffle, repeat);
+    if (!this.#expect) return;                  // Spotify already told us how it went
     this.#asked = performance.now();
     this.playing = true;
+  }
+
+  async #ask(uri, at) {
+    for (let i = 0; !this.#device && i < 40; i++) await wait(250);     // back from sleep or no internet
+    if (!this.#device) throw new Error("Spotify's player lost its connection. Check your internet, then pick the song again.");
+    await this.#call(`/me/player/play?device_id=${this.#device}`, {
+      method: "PUT", body: JSON.stringify({ context_uri: this.#album.uri, offset: { uri }, position_ms: Math.round(at * 1000) }),
+    });
+  }
+
+  // The account may still have shuffle or repeat on from another app, so always say which.
+  // "context" goes round the album. Otherwise the music would end after its last song.
+  async setOrder(shuffle, repeat) {
+    const order = `${shuffle}/${repeat}`;
+    if (this.#order === order || !this.#device) return;
+    this.#order = order;
+    try {
+      await this.#call(`/me/player/shuffle?state=${shuffle}&device_id=${this.#device}`, { method: "PUT" });
+      await this.#call(`/me/player/repeat?state=${repeat ? "track" : "context"}&device_id=${this.#device}`, { method: "PUT" });
+    } catch (e) { this.#order = null; console.error(e); }   // not worth stopping the music for
   }
 
   // For a start() that came too late, because another song was picked meanwhile.
@@ -228,8 +280,9 @@ export class Spotify extends EventTarget {
       await this.#sdk.seek(Math.round(at * 1000));
       this.#scrubbing = false;
     }
+    if (this.#away) return this.#ask(this.#track, this.at).catch(e => this.#trouble(e.message));     // bring it back here
     await this.#sdk?.resume();
-    this.#setClock(this.at, 1);
+    if (this.playing) this.#setClock(this.at, 1);
   }
 
   stop() {

@@ -1,32 +1,81 @@
 # The crate starts with these artists' albums, plus Apple's top 100 chart.
-# One artist per line. New lines are picked up the next time you start the app.
-Pink Floyd
-The Beatles
-Nirvana
-Michael Jackson
-Nusrat Fateh Ali Khan
-Daft Punk
-Kendrick Lamar
-The Weeknd
-Junoon
-Atif Aslam
+# One artist per line. A [heading] starts a new part of the crate, with its own divider.
+# New lines are picked up the next time you start the app.
+
+[Girls]
 Taylor Swift
-Arctic Monkeys
-Fleetwood Mac
-Radiohead
-Queen
+Olivia Rodrigo
+Sabrina Carpenter
+SZA
 Billie Eilish
-Tyler, The Creator
-Frank Ocean
-Kanye West
-Drake
-Strings
-Hasan Raheem
-Ali Sethi
+Lana Del Rey
+Ariana Grande
+Dua Lipa
+Chappell Roan
+Charli xcx
+Beyoncé
+Rihanna
+Lorde
+Doja Cat
+Lady Gaga
+Adele
+Amy Winehouse
+Gracie Abrams
+Olivia Dean
+RAYE
+Tate McRae
+Miley Cyrus
+Selena Gomez
+Laufey
+Clairo
+Phoebe Bridgers
+Mitski
+Avril Lavigne
+Britney Spears
+Shakira
+ROSALÍA
+Whitney Houston
+Kate Bush
+BLACKPINK
+NewJeans
+TWICE
+
+[Desi]
+Nazia Hassan
+Shreya Ghoshal
+Hadiqa Kiani
 Abida Parveen
+Noor Jehan
+Aima Baig
+Annural Khalid
+Shae Gill
+Nusrat Fateh Ali Khan
+Junoon
+Strings
+Atif Aslam
+Ali Sethi
+Hasan Raheem
 A.R. Rahman
 Arijit Singh
+
+[Bands]
+The Beatles
+Pink Floyd
+Queen
+Fleetwood Mac
+Nirvana
+Radiohead
+Arctic Monkeys
+Coldplay
 Linkin Park
 Gorillaz
-Coldplay
-Adele
+Daft Punk
+
+[Rap and soul]
+Michael Jackson
+The Weeknd
+Frank Ocean
+Kendrick Lamar
+Tyler, The Creator
+Kanye West
+Drake

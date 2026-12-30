@@ -1,5 +1,5 @@
-// Turns the two strong colours of a cover into a calm page: a pale or a dark tint of it
-// for the background, and one clear colour for what matters.
+// Turns the two strong colours of a cover into a whole page: one colour for the background,
+// a stronger one for the panel and the buttons, and text that's readable on both.
 
 function oklch(hex) {
   const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
@@ -9,17 +9,17 @@ function oklch(hex) {
   return { l: 0.2105 * l + 0.7936 * m - 0.0041 * s, c: Math.hypot(a, y), h: (Math.atan2(y, a) * 180 / Math.PI + 360) % 360 };
 }
 
-export function calm({ ground, accent }) {
+export function pageColors({ ground, accent }) {
   const g = oklch(ground), a = oklch(accent), strong = a.c > g.c ? a : g;
-  const dark = g.l < 0.42, hue = (g.c > 0.025 ? g : strong).h, tint = Math.min(1, g.c / 0.12);
+  const grey = strong.c < 0.04, dark = g.l < 0.42;
+  const hue = (g.c > 0.03 ? g : strong).h, tint = grey ? 0.2 : Math.min(1, 0.45 + g.c / 0.16);
   const color = (l, c, h) => `oklch(${l.toFixed(3)} ${c.toFixed(3)} ${h.toFixed(1)})`;
-  // The accent has to stand out from the page, so dark pages get a light one and the reverse.
-  const grey = strong.c < 0.035;
-  const l = dark ? Math.max(0.72, Math.min(0.86, strong.l)) : Math.max(0.4, Math.min(0.57, strong.l));
+  // The panel has to stand out from the page: dark pages get a light one and the reverse.
+  const l = dark ? Math.max(0.74, Math.min(0.86, strong.l)) : Math.max(0.36, Math.min(0.475, strong.l));
   return {
-    ground: dark ? color(0.215, 0.012 + 0.028 * tint, hue) : color(0.948, 0.006 + 0.02 * tint, hue),
-    ink: dark ? color(0.95, 0.012, hue) : color(0.26, 0.03, hue),
-    accent: grey ? color(dark ? 0.85 : 0.35, 0.02, hue) : color(l, Math.min(0.2, Math.max(0.1, strong.c)), strong.h),
-    onAccent: dark ? color(0.2, 0.03, hue) : "#fff",
+    ground: dark ? color(0.27, 0.075 * tint, hue) : color(0.885, 0.08 * tint, hue),
+    ink: dark ? color(0.965, 0.02 * tint, hue) : color(0.22, 0.05 * tint, hue),
+    accent: grey ? color(dark ? 0.9 : 0.34, 0.008, hue) : color(l, Math.min(0.2, Math.max(0.12, strong.c)), strong.h),
+    onAccent: dark ? color(0.2, 0.05 * tint, hue) : "#fff",
   };
 }

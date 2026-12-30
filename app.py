@@ -18,6 +18,7 @@ import numpy as np
 from flask import Flask, Response, abort, jsonify, request, send_file
 
 import crate as crate_module
+import reader
 from crate import Crate
 
 HERE = Path(__file__).parent
@@ -101,11 +102,45 @@ def known(album_id):
         abort(404 if reached else 502)
 
 
+@app.post("/api/discover")
+def discover():
+    """Body: a detailed JPEG of a cover we don't know. Reads it and looks it up."""
+    if not reader.available():
+        return jsonify(error="reader"), 501
+    data = np.frombuffer(request.get_data(), np.uint8)
+    frame = cv2.imdecode(data, cv2.IMREAD_COLOR) if len(data) else None
+    if frame is None:
+        abort(400)
+    try:
+        found, words = reader.discover(frame, crate)
+    except Exception as e:
+        print(f"[app] looking up a cover failed: {e!r}")
+        abort(502)
+    return jsonify(**(found or {"id": None}), words=words[:3],
+                   album=crate.albums.get(found["id"]) if found else None)
+
+
 @app.get("/api/cover/<album_id>")
 def cover(album_id):
     known(album_id)
-    answer = send_file(crate.cover_path(album_id).resolve(), max_age=86400)
-    if crate.hosted:        # let the host keep a copy near the visitor
+    return send_file(crate.cover_path(album_id).resolve(), max_age=604800)
+
+
+@app.get("/api/cover/<album_id>/small")
+def small_cover(album_id):
+    """For the crate, where a whole row of covers has to appear at once."""
+    known(album_id)
+    image = cv2.resize(cv2.imread(str(crate.cover_path(album_id))), (240, 240), interpolation=cv2.INTER_AREA)
+    data = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 82])[1].tobytes()
+    answer = Response(data, mimetype="image/jpeg")
+    answer.cache_control.max_age = 604800
+    return answer
+
+
+@app.after_request
+def keep_near_visitors(answer):
+    """On a web host, let it answer for files that don't change until the next version."""
+    if crate.hosted and answer.status_code == 200 and request.path.startswith(("/static/", "/api/cover/")):
         answer.headers["CDN-Cache-Control"] = "max-age=604800"
     return answer
 
@@ -156,12 +191,20 @@ def wifi_address():
 
 
 def starter_artists():
-    lines = (HERE / "starter_artists.txt").read_text("utf-8").splitlines()
-    return [line.strip() for line in lines if line.strip() and not line.startswith("#")]
+    """Return [(artist, heading it's under)]."""
+    heading, artists = None, []
+    for line in (HERE / "starter_artists.txt").read_text("utf-8").splitlines():
+        line = line.strip()
+        if line.startswith("["):
+            heading = line.strip("[]")
+        elif line and not line.startswith("#"):
+            artists.append((line, heading))
+    return artists
 
 
 if os.environ.get("VERCEL"):        # there, nobody calls start()
     crate = Crate(HERE / "hosted", starters=starter_artists(), hosted=True)
+    crate.recognizer.warm()         # so that the first look isn't a slow one
     shipped = set(crate.albums)     # what came with the site
 
 
