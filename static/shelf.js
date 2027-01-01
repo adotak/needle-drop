@@ -4,7 +4,7 @@
 const shelf = document.getElementById("shelf"), lip = document.getElementById("lip");
 const deck = document.getElementById("deck");
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const SMALL = 0.8;                  // size of the covers that aren't in the middle
+const GAP = 16;
 
 export class Shelf {
   #list = []; #items = new Map(); #at = 0; #goal = 0; #drawn = null; #playing = null; #touched = false; #spinning = false;
@@ -41,8 +41,12 @@ export class Shelf {
     shelf.addEventListener("pointerover", e => point(e.pointerType === "touch" ? null : e.target.closest(".album")?.dataset.id ?? null));
     shelf.addEventListener("pointerleave", () => point(null));
     new ResizeObserver(() => {
-      this.#size = parseFloat(getComputedStyle(shelf).getPropertyValue("--s"));
-      this.#reach = Math.ceil(shelf.clientWidth / 2 / (this.#size * 0.88)) + 1;
+      // Keep an odd number of complete sleeves in view, with one centered.
+      const width = shelf.clientWidth, ideal = innerWidth <= 760 ? 97 : innerHeight < 780 ? 118 : 142;
+      const slots = Math.max(3, Math.round(((width + GAP) / (ideal + GAP) - 1) / 2) * 2 + 1);
+      this.#size = (width + GAP) / slots - GAP;
+      this.#reach = (slots - 1) / 2;
+      shelf.style.setProperty("--s", this.#size + "px");
       this.#drawn = null;
     }).observe(shelf);
   }
@@ -51,6 +55,7 @@ export class Shelf {
     // New albums can land anywhere in the list. Stay with the one in the middle.
     const middle = this.#album(Math.round(this.#goal))?.id;
     this.#list = list;
+    shelf.classList.remove("browsing");
     const now = list.findIndex(a => a.id === middle), moved = now - Math.round(this.#goal);
     if (this.#touched && now >= 0) { this.#goal += moved; this.#at += moved; }
     this.#empty.textContent = emptyText;
@@ -63,6 +68,14 @@ export class Shelf {
   centre(at = 12) {
     this.#goal = this.#near(Math.max(0, Math.min(at, this.#list.length - 1)), this.#at);
     this.#at = Math.max(this.#goal - 30, Math.min(this.#at, this.#goal + 30));     // don't fly past hundreds
+  }
+
+  browse(direction) {
+    const last = this.#list.length - 1;
+    shelf.focus({ preventScroll: true });
+    shelf.classList.add("browsing");
+    const next = Math.round(this.#goal) + direction;
+    this.#go(this.#loops ? next : next < 0 ? last : next > last ? 0 : next);
   }
 
   // The next or previous album, seen from the one that's playing.
@@ -123,15 +136,17 @@ export class Shelf {
     this.#drawn = this.#at;
 
     const size = this.#size, reach = this.#reach, seen = new Set();
-    for (let i = Math.floor(this.#at - reach); i <= this.#at + reach; i++) {
+    const last = this.#list.length - 1;
+    const centre = this.#loops ? this.#at : last < 2 * reach ? last / 2
+      : Math.max(reach, Math.min(last - reach, this.#at));
+    for (let i = Math.floor(centre - reach); i <= Math.ceil(centre + reach); i++) {
       const album = this.#album(i);
       if (!album) continue;
-      const el = this.#item(album), d = i - this.#at;
-      const near = Math.min(1, Math.abs(d));
-      const x = Math.sign(d) * (near * size * 0.12 + Math.abs(d) * size * 0.88);
-      el.style.transform = `translate(${x}px, 0) scale(${1 - near * (1 - SMALL)})`;
+      const el = this.#item(album);
+      const x = (i - centre) * (size + GAP);
+      el.style.transform = 'translateX(' + x + 'px)';
       el.dataset.i = i;
-      const front = String(near < 0.5);
+      const front = String(Math.round(this.#at) === i);
       if (el.ariaSelected !== front) el.ariaSelected = front;
       seen.add(album.id);
       if (!el.isConnected) shelf.append(el);
@@ -145,6 +160,7 @@ export class Shelf {
 
     const front = this.#album(Math.round(this.#at));
     this.#name(front);
+    if (!front) shelf.removeAttribute("aria-activedescendant");
     if (front) shelf.setAttribute("aria-activedescendant", `album-${front.id}`);
   }
 
@@ -190,7 +206,12 @@ export class Shelf {
       img.style.background = album.colors.ground;     // until the picture is there
       img.alt = `${album.title} by ${album.artist}`;
       img.draggable = false;
-      el.append(img);
+      const title = document.createElement("b"), artist = document.createElement("span");
+      title.textContent = album.title;
+      artist.textContent = album.artist;
+      el.setAttribute("aria-label", img.alt);
+      el.title = img.alt;
+      el.append(img, title, artist);
       this.#setCurrent(el, album.id === this.#playing);
       this.#items.set(album.id, el);
     }
@@ -209,6 +230,7 @@ export class Shelf {
 
   #down(e) {
     if (e.button) return;
+    shelf.classList.remove("browsing");
     const start = { x: e.clientX, y: e.clientY, at: this.#at }, el = e.target.closest(".album");
     let mode = null, ghost = null, last = { x: e.clientX, time: e.timeStamp }, speed = 0;
     shelf.setPointerCapture(e.pointerId);
@@ -236,7 +258,7 @@ export class Shelf {
       speed = speed * 0.6 + (m.clientX - last.x) / ms * 0.4;
       last = { x: m.clientX, time: m.timeStamp };
       if (mode === "flick") {
-        this.#go(start.at - dx / 100);
+        this.#go(start.at - dx / (this.#size + GAP));
         this.#at = this.#goal;
       } else {
         ghost.style.transform = `translate(${m.clientX - 75}px, ${m.clientY - 75}px) rotate(${Math.max(-18, Math.min(18, speed * 14))}deg)`;

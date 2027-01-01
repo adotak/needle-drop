@@ -40,8 +40,8 @@ export class Bar {
   clear() {
     this.#has = false;
     this.#shown = "";
-    $("song").textContent = "Nothing playing yet";
-    $("who").textContent = "Pick an album to start";
+    $("song").textContent = "No record playing";
+    $("who").textContent = "Choose a record from the crate";
     this.#layout();
   }
 
@@ -50,6 +50,8 @@ export class Bar {
     $("bar").hidden = !this.#open;
     $("bar").classList.toggle("idle", !this.#has);
     $("untuck").hidden = this.#open;
+    $("untuck").classList.toggle("empty", !this.#has);
+    $("middle").inert = $("list").disabled = $("open-in").inert = !this.#has;
     document.body.classList.toggle("unbarred", !this.#open);
     if (!this.#open) this.#sheet(false);
     $("bar").classList.toggle("come", !!moved);

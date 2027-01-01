@@ -41,7 +41,17 @@ const camera = new Camera((id, album) => {
   if (spot) { eyes.lookAt(...spot); burst(...spot); }
   putOn(id, true);
 }, () => current?.id, watchHands);
-const shelf = new Shelf((id, box) => { wakeAll(); if (id !== current?.id) putOn(id, false, box); });
+const shelf = new Shelf((id, box) => {
+  wakeAll();
+  // A narrow search view hides the turntable. Restore it before measuring the flight.
+  if (innerWidth <= 760 && $("term").value.trim()) {
+    $("term").blur();
+    $("term").value = "";
+    showAlbums();
+  }
+  if (id !== current?.id) putOn(id, false, box);
+  else if (deck.loaded) setPlaying(!player.playing);
+});
 
 $("open").onclick = () => { wakeAll(); camera.open(); };
 $("file").onchange = () => {
@@ -55,11 +65,14 @@ $("file").onchange = () => {
 async function putOn(id, fromCamera = false, box = null) {
   const mine = ++turn, stale = () => mine !== turn;
   current = { id };
+  $("rig").style.transform = "";
+  $("deck").classList.add("engaged");
   song = null;
   recent = [];
   played = [];
   ahead = null;
   player.stop();
+  showPlaying(false);
   deck.lift();
   deck.takeOff();
   const awake = wakeAll();
@@ -188,6 +201,7 @@ function showBy({ artist, year }) {
 async function playSong(next, skips = 0, start = true) {
   const mine = ++turn, album = current;
   player.stop();
+  showPlaying(false);
   deck.lift();
   deck.loaded = false;
   deck.showPower(false);
@@ -247,6 +261,7 @@ async function setPlaying(on) {
 function showPlaying(on) {
   deck.showPower(on);
   bar.playing(on);
+  document.body.classList.toggle("spinning", on);
 }
 vinyl.addEventListener("ended", () => {
   if (game.open || player !== vinyl || !current?.songs?.length) return;
@@ -397,12 +412,12 @@ function dress({ title, artist, year, colors }) {
   root.setProperty("--page", getComputedStyle(document.documentElement).getPropertyValue("--ground"));   // stays until it's covered
   for (const [name, value] of Object.entries(pageColors(colors))) root.setProperty(`--${name}`, value);
   camera.recolor();
+  document.body.classList.add("on");
   setTitle(title);
   showBy({ artist, year });
   $("card").style.setProperty("--art", `url(${art.src})`);
   $("sheetTitle").textContent = title;
   document.title = `${title}, Needle Drop`;
-  document.body.classList.add("on");
   if (calm || document.hidden) return root.removeProperty("--page");
   const far = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)) / 50;
   wash.style.left = `${x}px`;
@@ -523,6 +538,8 @@ function showAlbums() {
   shelf.show(list, nothingFor && nothingFor === term ? `Nothing found for "${nothingFor}". Try the artist's name.`
     : albums.length ? "Not here yet. Press Enter to look for it." : "The first covers are on their way. This takes a few seconds.");
   $("more").hidden = !term;
+  $("surprise").disabled = !list.length;
+  $("left").disabled = $("right").disabled = list.length < 2;
   document.body.classList.toggle("searching", !!term);
 }
 
@@ -598,23 +615,43 @@ $("play").onclick = () => {
 
 // ---------- the start screen ----------
 
-// The sleeve on the panel shows some of the charts, which come first, while nothing is happening.
-async function demo() {
-  for (let i = 0; !calm && !current; i++) {
-    await wait(i ? 3200 : 700);
-    if (document.hidden || camera.isLive || !albums.length || current) continue;
-    const url = coverOf(albums[Math.floor(Math.random() * Math.min(80, albums.length))].id), next = new Image();
-    next.src = url;
-    try { await next.decode(); } catch { continue; }
-    if (current) return;
-    const old = $("card").cloneNode();
-    old.removeAttribute("id");
-    old.className = "oldcard";
-    $("card").after(old);
-    $("card").style.setProperty("--art", `url(${url})`);
-    $("demo").querySelector(".disc").style.setProperty("--art", `url(${url})`);
-    old.animate({ transform: `translateY(-${innerHeight}px) rotate(-14deg)` }, { duration: 480, easing: "cubic-bezier(.5, 0, .9, .6)", fill: "forwards" }).finished.then(() => old.remove());
+addEventListener("keydown", e => {
+  if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, dialog")) return;
+  e.preventDefault();
+  $("term").focus();
+});
+// A tap on the empty deck spins the label and points to the crate.
+function nudge() {
+  if (current) return;
+  eyes.feel("wide", 650);
+  if (!calm) $("house").animate([{rotate:"-14deg"}, {rotate:"346deg"}],
+    {duration:1050, easing:"cubic-bezier(.2,.7,.25,1)"});
+  $("shelf").focus({preventScroll:true});
+  tell("Pick a cover or drag it onto the record.");
+}
+$("platter").addEventListener("click", nudge);
+$("platter").addEventListener("keydown", event => {
+  if (!current && ["Enter", " "].includes(event.key)) {
+    event.preventDefault();
+    nudge();
   }
+});
+$("left").onclick = () => shelf.browse(-1);
+$("right").onclick = () => shelf.browse(1);
+
+// Keep perspective on the idle deck so dragging a live needle stays precise.
+if (!calm && matchMedia("(pointer: fine)").matches) {
+  const deckArea = $("deck"), rig = $("rig");
+  const reset = () => { rig.style.transform = ""; };
+  deckArea.addEventListener("pointermove", e => {
+    if (current || e.pointerType === "touch") return reset();
+    const r = deckArea.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width - .5;
+    const y = (e.clientY - r.top) / r.height - .5;
+    rig.style.transform = 'rotateX(' + (-12*y) + 'deg) rotateY(' + (14*x) + 'deg)';
+  });
+  deckArea.addEventListener("pointerleave", reset);
+  deckArea.addEventListener("pointerdown", reset);
 }
 
 let beat = 0;
@@ -636,9 +673,8 @@ function frame(now) {
   eyes.draw(now, beat, deck.held ? "dizzy" : camera.isLive && !current ? "search" : "awake");
 }
 
-setTitle($("name").textContent);
+showAlbums();
 refresh();
-demo();
 requestAnimationFrame(frame);
 
 // A link ending in #connect=<Client ID> opens the Spotify setup with the ID filled in.

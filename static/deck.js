@@ -10,7 +10,7 @@ const rad = Math.PI / 180;
 // ---- Where the needle is ----
 // In the arm's drawing (100 x 100) the record's centre is 50,50 and its edge is 39.6 away.
 // The arm turns around PIVOT. NEEDLE is the needle's tip when the arm isn't turned.
-const PIVOT = [91, 16], NEEDLE = [77, 78], EDGE = 39.6, REST = -15;
+const PIVOT = [91, 16], NEEDLE = [77, 78], EDGE = 39.6, REST = -12;
 const START = 0.94, END = 0.42;     // where the song begins and ends, as parts of the radius
 
 function needleAt(turn) {
@@ -77,7 +77,7 @@ export class Deck {
     // The disc's angle IS the song's position. That's why scratching lines up.
     const spin = `rotate(${player.at * TURN}deg)`;
     if ((!calm || this.#hand) && spin !== this.#spin) $("record").style.transform = this.#spin = spin;
-    const want = { rest: REST, play: turnForPart(part), held: this.#held }[this.#arm];
+    const want = { rest: $("deck").classList.contains("engaged") ? REST : -2, play: turnForPart(part), held: this.#held }[this.#arm];
     this.#turn += (want - this.#turn) * (calm || this.#arm === "held" ? 1 : 0.18);
     const arm = `rotate(${this.#turn.toFixed(2)}deg)`;
     if (arm !== this.#armAt) $("armTurn").style.transform = this.#armAt = arm;
@@ -141,8 +141,8 @@ export class Deck {
       document.body.append(flyer);
       const dx = start.x - middle[0], dy = start.y - middle[1];
       await flyer.animate([
-        { transform: `translate(${dx}px, ${dy}px) scale(${start.scale}) rotate(-240deg)` },
-        { transform: `translate(${dx * 0.4}px, ${dy * 0.4 - 80}px) scale(${(start.scale + 1.25) / 2}) rotate(-90deg)`, offset: 0.55 },
+        { transform: `translate(${dx}px, ${dy}px) scale(${start.scale}) perspective(800px) rotateX(48deg) rotate(-240deg)` },
+        { transform: `translate(${dx * 0.4}px, ${dy * 0.4 - 80}px) scale(${(start.scale + 1.25) / 2}) perspective(800px) rotateX(-25deg) rotateY(20deg) rotate(-90deg)`, offset: 0.55 },
         { transform: "none" },
       ], { duration: 480, easing: "cubic-bezier(.4, 0, .3, 1)" }).finished;
       requestAnimationFrame(() => flyer.remove());

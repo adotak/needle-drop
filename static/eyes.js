@@ -13,17 +13,18 @@ const MOODS = {
   dizzy: { top: 0.14, low: 0.1, size: 1.04, pupil: 0.62 },
   cross: { top: 0.42, low: 0.22, size: 0.94, pupil: 0.8 },
 };
-const NAP = 25000;                  // ms without anything happening
+const NAP = 90000;                  // ms without anything happening
 
 export class Eyes {
-  #now = { top: 1, low: 0, size: 1, pupil: 1, x: 0, y: 0, hop: 0 };
-  #mood = null; #until = 0; #target = null; #busy = 0; #blink = 0; #box = null; #drawn = "";
+  #now = { top: 0, low: 0, size: 1, pupil: 1, x: -.65, y: 0, hop: 0 };
+  #mood = null; #until = 0; #target = null; #busy = performance.now() || 1; #blink = 0; #box = null; #drawn = "";
 
   constructor() {
     addEventListener("pointermove", e => { if (e.isPrimary) this.lookAt(e.clientX, e.clientY); }, { passive: true });
     addEventListener("pointerdown", e => this.lookAt(e.clientX, e.clientY), { passive: true });
     addEventListener("resize", () => { this.#box = null; });
     addEventListener("scroll", () => { this.#box = null; }, { passive: true });
+    new ResizeObserver(() => { this.#box = null; }).observe($("deck"));
     $("eyes").onpointerdown = e => { e.stopPropagation(); this.feel("cross", 900); };
   }
 
@@ -60,7 +61,7 @@ export class Eyes {
       const dx = this.#target.x - this.#box.x, dy = this.#target.y - this.#box.y, far = Math.hypot(dx, dy);
       const reach = Math.min(1, far / this.#box.wide) / (far || 1);
       x = dx * reach; y = dy * reach;
-    } else if (mood !== "asleep" && !still) { x = Math.sin(now / 1900) * 0.5; y = Math.sin(now / 2700) * 0.25; }
+    } else if (mood !== "asleep" && !still) { x = -.48 + Math.sin(now / 1900) * 0.28; y = Math.sin(now / 2700) * 0.25; }
     me.x += (x - me.x) * quick;
     me.y += (y - me.y) * quick;
     me.hop += ((still ? 0 : loud) - me.hop) * (loud > me.hop ? 0.5 : 0.18);     // up fast, down slow
